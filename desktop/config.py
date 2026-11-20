@@ -18,6 +18,7 @@ APP_NAME = "Office Time Tracker"
 APP_VERSION = "1.0.0"
 
 ROOT_DIR = Path(__file__).resolve().parent
+ICON_PATH = ROOT_DIR / "assets" / "app.ico"
 
 def _data_dir() -> Path:
     override = os.environ.get("OTT_DATA_DIR")

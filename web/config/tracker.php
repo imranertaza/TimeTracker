@@ -30,6 +30,15 @@ return [
 
     'screenshot_interval_minutes' => 10,
 
+    /*
+    |--------------------------------------------------------------------------
+    | Daily door-open bonus
+    |--------------------------------------------------------------------------
+    | The first staff member to claim the office door each day receives this
+    | many seconds, added to their monthly total once an admin accepts it.
+    */
+    'door_open_bonus_seconds' => 300,
+
     'breaks' => [
         'asor' => [
             'label' => 'Asor Namaz',

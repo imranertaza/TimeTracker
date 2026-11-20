@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\ActivityMinute;
 use App\Models\BreakSession;
+use App\Models\DoorOpening;
 use App\Models\OfficeSetting;
 use App\Models\User;
 use App\Models\WorkSession;
@@ -703,5 +704,95 @@ class OfficeSettingsAndReportsTest extends TestCase
             ->assertOk();
 
         $this->assertFalse((bool) OfficeSetting::current()->total_time_include_away);
+    }
+
+    public function test_accepted_door_open_bonus_is_added_to_reports_and_admin_can_review(): void
+    {
+        $this->seed();
+        $admin = User::query()->where('email', 'admin@officetracker.test')->firstOrFail();
+        $staff = User::query()->where('email', 'staff@officetracker.test')->firstOrFail();
+        $this->freezeAt('2026-11-09 10:00:00');
+
+        $startedAt = \Carbon\CarbonImmutable::parse('2026-11-09 10:00:00', 'Asia/Dhaka')->utc();
+        $session = WorkSession::query()->create([
+            'uuid' => (string) Str::uuid(),
+            'user_id' => $staff->id,
+            'started_at' => $startedAt,
+            'ended_at' => $startedAt->addHours(1),
+            'status' => 'stopped',
+            'active_seconds' => 3600,
+            'idle_seconds' => 0,
+            'break_seconds' => 0,
+        ]);
+
+        ActivityMinute::query()->create([
+            'work_session_id' => $session->id,
+            'user_id' => $staff->id,
+            'minute_start' => $startedAt,
+            'keystrokes' => 10,
+            'clicks' => 2,
+            'active_seconds' => 3600,
+            'idle_seconds' => 0,
+            'is_idle' => false,
+        ]);
+
+        $opening = DoorOpening::query()->create([
+            'user_id' => $staff->id,
+            'work_session_id' => $session->id,
+            'claimed_on' => '2026-11-09',
+            'bonus_seconds' => 300,
+            'status' => DoorOpening::STATUS_PENDING,
+            'claimed_at' => $startedAt,
+        ]);
+
+        $reports = app(ReportService::class);
+        $pending = $reports->monthly($staff, '2026-11', 'active');
+        $this->assertSame(3600, $pending['total_seconds']);
+        $this->assertSame(0, $pending['door_open_seconds']);
+        $this->assertSame(300, $pending['door_open_pending_seconds']);
+        $this->assertSame(1, $pending['door_open_pending']);
+
+        $this->actingAs($admin)
+            ->get('/admin/reports?date=2026-11-09')
+            ->assertOk()
+            ->assertSee('Door-open bonus')
+            ->assertSee('Pending')
+            ->assertSee('Accept');
+
+        $this->actingAs($admin)
+            ->post('/admin/reports/door-openings/'.$opening->id.'/accept')
+            ->assertRedirect();
+
+        $opening->refresh();
+        $this->assertSame(DoorOpening::STATUS_ACCEPTED, $opening->status);
+        $this->assertSame($admin->id, $opening->reviewed_by);
+        $this->assertNotNull($opening->reviewed_at);
+
+        $accepted = $reports->monthly($staff, '2026-11', 'active');
+        $this->assertSame(300, $accepted['door_open_seconds']);
+        $this->assertSame(0, $accepted['door_open_pending_seconds']);
+        $this->assertSame(3900, $accepted['total_seconds']);
+        $this->assertSame(3900, $accepted['days'][8]['total_seconds']);
+
+        $this->actingAs($admin)
+            ->get('/admin/reports/monthly?month=2026-11&mode=active')
+            ->assertOk()
+            ->assertSee('Door-open claims')
+            ->assertSee('Accepted');
+
+        $this->actingAs($staff)
+            ->get('/my-reports?month=2026-11&date=2026-11-09')
+            ->assertOk()
+            ->assertSee('Door-open received')
+            ->assertSee('5m');
+
+        $this->actingAs($admin)
+            ->post('/admin/reports/door-openings/'.$opening->id.'/reject')
+            ->assertRedirect();
+
+        $this->assertSame(DoorOpening::STATUS_REJECTED, $opening->fresh()->status);
+        $rejected = $reports->monthly($staff, '2026-11', 'active');
+        $this->assertSame(3600, $rejected['total_seconds']);
+        $this->assertSame(300, $rejected['door_open_rejected_seconds']);
     }
 }

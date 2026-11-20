@@ -29,7 +29,7 @@
         </span>
     </div>
 
-    <div class="grid grid-7 mb-3">
+    <div class="grid grid-8 mb-3">
         <div class="card stat-card tone-green">
             <div class="stat-label">Staff online</div>
             <div class="stat-value">{{ $totals['online'] }} <span class="small muted">/ {{ $totals['staff'] }}</span></div>
@@ -59,6 +59,11 @@
             <div class="stat-label">Toilet breaks</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['toilet_seconds']) }}</div>
             <div class="stat-note">All staff combined</div>
+        </div>
+        <div class="card stat-card tone-green">
+            <div class="stat-label">Door-open bonus</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($totals['door_open_seconds']) }}</div>
+            <div class="stat-note">{{ $totals['door_open_pending'] }} claim(s) pending review</div>
         </div>
         <div class="card stat-card tone-gray">
             <div class="stat-label">Screenshots</div>
@@ -178,6 +183,7 @@
                     <div class="detail-row"><span class="detail-label">Outside office time</span><span class="detail-value tone-blue">{{ \App\Support\Format::duration($totals['away_seconds']) }}</span></div>
                     <div class="detail-row"><span class="detail-label">Namaz breaks</span><span class="detail-value tone-purple">{{ \App\Support\Format::duration($totals['namaz_seconds']) }}</span></div>
                     <div class="detail-row"><span class="detail-label">Toilet breaks</span><span class="detail-value tone-blue">{{ \App\Support\Format::duration($totals['toilet_seconds']) }}</span></div>
+                    <div class="detail-row"><span class="detail-label">Door-open accepted</span><span class="detail-value tone-green">{{ \App\Support\Format::duration($totals['door_open_seconds']) }}</span></div>
                     <div class="detail-row"><span class="detail-label">All breaks</span><span class="detail-value tone-purple">{{ \App\Support\Format::duration($totals['break_seconds']) }}</span></div>
                     <div class="detail-row"><span class="detail-label">Keyboard presses</span><span class="detail-value">{{ number_format($totals['keystrokes']) }}</span></div>
                     <div class="detail-row"><span class="detail-label">Mouse clicks</span><span class="detail-value">{{ number_format($totals['clicks']) }}</span></div>

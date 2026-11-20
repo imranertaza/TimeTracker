@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\DoorOpening;
 use App\Models\Screenshot;
 use App\Models\User;
 use App\Models\WorkSession;
@@ -137,6 +138,61 @@ class TimeTrackingTest extends TestCase
         $session->refresh();
         $this->assertFalse($session->away);
         $this->assertSame(60, (int) $session->away_seconds);
+    }
+
+    public function test_first_staff_claim_wins_the_daily_door_open_bonus(): void
+    {
+        $this->seed();
+        $this->freezeAt('2026-11-09 09:00:00');
+
+        $staffOneToken = $this->postJson('/api/v1/auth/login', [
+            'email' => 'staff@officetracker.test',
+            'password' => 'Staff@12345',
+        ])->assertOk()->json('token');
+        $staffTwoToken = $this->postJson('/api/v1/auth/login', [
+            'email' => 'staff2@officetracker.test',
+            'password' => 'Staff@12345',
+        ])->assertOk()->json('token');
+
+        $first = $this->withToken($staffOneToken)
+            ->postJson('/api/v1/door-openings/claim')
+            ->assertCreated()
+            ->assertJsonPath('claimed', true)
+            ->assertJsonPath('already_claimed', false)
+            ->assertJsonPath('door_opening.status', 'pending')
+            ->assertJsonPath('door_opening.bonus_seconds', 300)
+            ->assertJsonPath('door_opening.is_mine', true)
+            ->json();
+
+        $this->assertSame('2026-11-09', $first['door_opening']['date']);
+
+        $this->withToken($staffOneToken)
+            ->postJson('/api/v1/door-openings/claim')
+            ->assertOk()
+            ->assertJsonPath('already_claimed', true)
+            ->assertJsonPath('door_opening.is_mine', true);
+
+        $this->withToken($staffTwoToken)
+            ->postJson('/api/v1/door-openings/claim')
+            ->assertStatus(409)
+            ->assertJsonPath('claimed', false)
+            ->assertJsonPath('door_opening.is_mine', false)
+            ->assertJsonPath('door_opening.user.name', 'Demo Staff');
+
+        $this->withToken($staffTwoToken)
+            ->getJson('/api/v1/door-openings/today')
+            ->assertOk()
+            ->assertJsonPath('bonus_seconds', 300)
+            ->assertJsonPath('door_opening.user.name', 'Demo Staff')
+            ->assertJsonPath('door_opening.is_mine', false);
+
+        $this->withToken($staffOneToken)
+            ->getJson('/api/v1/auth/me')
+            ->assertOk()
+            ->assertJsonPath('door_opening.is_mine', true)
+            ->assertJsonPath('door_opening_bonus_seconds', 300);
+
+        $this->assertSame(1, DoorOpening::query()->count());
     }
 
     public function test_starting_a_break_clears_the_live_away_state(): void

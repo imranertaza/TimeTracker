@@ -36,6 +36,8 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('/reports/monthly', [ReportController::class, 'monthly'])->name('reports.monthly');
         Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
         Route::get('/reports/monthly/export', [ReportController::class, 'exportMonthly'])->name('reports.monthly.export');
+        Route::post('/reports/door-openings/{doorOpening}/accept', [ReportController::class, 'acceptDoorOpening'])->name('reports.door-openings.accept');
+        Route::post('/reports/door-openings/{doorOpening}/reject', [ReportController::class, 'rejectDoorOpening'])->name('reports.door-openings.reject');
         Route::get('/settings', [OfficeSettingController::class, 'edit'])->name('settings.edit');
         Route::put('/settings', [OfficeSettingController::class, 'update'])->name('settings.update');
         Route::resource('staff', StaffController::class)

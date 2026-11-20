@@ -57,13 +57,17 @@
                 <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['toilet_seconds'], true) }}</div>
             </div>
             <div>
+                <div class="hero-stat-label">Door open</div>
+                <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['door_open_claimed_seconds'], true) }}</div>
+            </div>
+            <div>
                 <div class="hero-stat-label">Tracked</div>
                 <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['tracked_seconds'], true) }}</div>
             </div>
         </div>
     </section>
 
-    <div class="grid grid-7 mb-3">
+    <div class="grid grid-8 mb-3">
         <div class="card stat-card tone-blue">
             <div class="stat-label">Outside office</div>
             <div class="stat-value">{{ \App\Support\Format::duration($summary['away_seconds']) }}</div>
@@ -98,6 +102,21 @@
             <div class="stat-label">Toilet break</div>
             <div class="stat-value">{{ \App\Support\Format::duration($summary['toilet_seconds']) }}</div>
             <div class="stat-note">{{ \App\Support\WorkSchedule::breakRules(auth()->user())['toilet']['minutes'] }} minute allowance</div>
+        </div>
+        <div class="card stat-card tone-green">
+            <div class="stat-label">Door-open bonus</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($summary['door_open_claimed_seconds']) }}</div>
+            <div class="stat-note">
+                @if($summary['door_open_status'] === 'accepted')
+                    Accepted in your total
+                @elseif($summary['door_open_status'] === 'pending')
+                    Waiting for admin approval
+                @elseif($summary['door_open_status'] === 'rejected')
+                    Rejected by admin
+                @else
+                    Not claimed today
+                @endif
+            </div>
         </div>
     </div>
 

@@ -124,6 +124,13 @@ class ApiClient:
     def stop_session(self, session_uuid: str, ended_at: str) -> dict:
         return self._request("POST", f"sessions/{session_uuid}/stop", {"ended_at": ended_at})
 
+    # ------------------------------------------------------------------ door bonus
+    def door_opening_today(self) -> dict:
+        return self._request("GET", "door-openings/today")
+
+    def claim_door_opening(self) -> dict:
+        return self._request("POST", "door-openings/claim")
+
     def upload_screenshot(
         self,
         session_uuid: str,

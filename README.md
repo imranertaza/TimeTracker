@@ -11,6 +11,7 @@ Built for an office in **Dhaka, Bangladesh (Asia/Dhaka, UTC+6)**.
 ### Python desktop tracker (`desktop/`)
 
 - Starts when Windows starts (optional auto-start shortcut, no admin rights required).
+- Uses a bundled green clock-and-briefcase icon for the window, taskbar and startup shortcut.
 - Staff sign in with the account created by the admin.
 - **Start** button starts a work session. Tracking is blocked outside the office windows.
 - **Work windows enforced in both the desktop app and the API.** Defaults are:
@@ -27,6 +28,7 @@ Built for an office in **Dhaka, Bangladesh (Asia/Dhaka, UTC+6)**.
   - **Stop time:** after this many minutes without input, tracking stops automatically. `0` disables the automatic stop.
 - The stop timer always has priority. `idle 2, stop 4` records idle from 2 to 4 minutes and stops at 4; with a stop time equal to or shorter than the idle time, tracking stops without recording any idle time.
 - **Working away from PC** button: staff can keep tracking while working in the office with another device (or with no device). Away mode bypasses the idle stop timer and pauses screenshots; office hours still apply. The time is recorded as "outside office" time and is shown separately to staff and admin.
+- **Door-open bonus:** the first staff member to claim the office door each day gets a 5-minute bonus. The desktop app has a claim button; only the first claim is accepted for that Dhaka date. The admin accepts or rejects the claim in the reports, and accepted time is added to the monthly total.
 - Takes a **random screenshot once in every 10-minute block** while tracking.
 - Screenshots pause during namaz breaks and are uploaded to the Laravel server.
 - **Asor namaz break: 20 minutes. Johor namaz break: 20 minutes. Maghrib namaz break: 15 minutes. Toilet break: 15 minutes.** These allowances are configurable by the admin globally and can also be overridden per staff member.
@@ -40,16 +42,17 @@ Built for an office in **Dhaka, Bangladesh (Asia/Dhaka, UTC+6)**.
 ### Laravel web panel (`web/`)
 
 - Admin and staff logins.
+- Uses the same green clock-and-briefcase icon as the desktop app for the browser tab and shortcut.
 - **Admin dashboard:** live online staff, exact working time, idle time, outside-office time (with an "Away" badge on live sessions), namaz and toilet totals, keyboard/mouse counts, screenshots and last heartbeat.
 - **Office time settings:** one global office schedule for every staff member, plus support for any number of office windows and an optional custom office schedule for any individual staff member. The global idle/stop timers and every namaz/toilet break allowance are configured here, with explicit global-or-custom choices per staff member under Staff accounts. Desktop apps receive the schedule on login and on every sync.
 - **Live setting updates:** any change made in the admin panel (global office hours, idle/stop timers, screenshot interval, namaz/toilet allowances or a staff member's custom schedule) reaches every running desktop app within about 2 seconds. The app re-renders its office rules, break buttons and window badge and enforces the new hours immediately.
-- **Daily reports:** filter by date and staff member; exact working, idle, outside-office, Asor, Johor and Maghrib namaz, and every staff member's total toilet break time for the day; CSV export.
+- **Daily reports:** filter by date and staff member; exact working, idle, outside-office, Asor, Johor and Maghrib namaz, every staff member's total toilet break time, and the daily door-open claim with accept/reject actions; CSV export.
 - **Exact time reporting:** durations never lose their seconds and every session shows its start, end and elapsed wall clock time. A session from 08:20:40 to 08:25:00 therefore reads "Elapsed 4m 20s" and "Exact working 4m 18s" instead of a rounded "4m" that looked like a missing minute.
-- **Monthly reports:** exact working, idle, outside-office, namaz and toilet totals for every staff member, daily breakdown, and CSV export.
-- **Monthly total-time formula:** the admin can generate the monthly total as exact working only, exact + idle, exact + namaz, or exact + idle + namaz. The chosen formula is also used on staff reports. Outside-office time is an extra add-on: the admin chooses **Accept and add it to the total** when generating the monthly report, and the decision is saved as the default for the staff report.
+- **Monthly reports:** exact working, idle, outside-office, namaz, toilet and door-open totals for every staff member, daily breakdown, door-open review list, and CSV export.
+- **Monthly total-time formula:** the admin can generate the monthly total as exact working only, exact + idle, exact + namaz, or exact + idle + namaz. The chosen formula is also used on staff reports. Outside-office time is an extra add-on: the admin chooses **Accept and add it to the total** when generating the monthly report, and the decision is saved as the default for the staff report. Accepted door-open bonus time is always added to the total.
 - **Staff management:** create, edit, deactivate, reset password; set a custom office time, custom idle/stop timers and custom Asor/Johor/Maghrib/toilet break allowances per staff member, each with an explicit "use global" or "custom" choice; deactivation revokes the desktop API token. Only the admin can change these settings.
-- **Staff dashboard:** personal exact working/idle/outside-office/namaz/toilet totals, 7-day chart, session history, breaks and screenshots.
-- **Staff reports:** each staff member can view their own daily and monthly exact working, idle, outside-office, namaz, toilet and total time, including whether the admin accepted away time in the monthly total.
+- **Staff dashboard:** personal exact working/idle/outside-office/namaz/toilet/door-open totals, 7-day chart, session history, breaks and screenshots.
+- **Staff reports:** each staff member can view their own daily and monthly exact working, idle, outside-office, namaz, toilet, door-open and total time, including whether the admin accepted away time and door-open claims.
 - **Session detail page:** minute-by-minute activity and all screenshots.
 - All screenshots are private and served only to the owner or an admin.
 - API tokens are stored as SHA-256 hashes, not plain text.
@@ -196,6 +199,21 @@ total = formula above + outside-office time
 The decision is saved to office settings, so staff reports show the same accepted or
 excluded value. Daily reports always show away time separately, without changing the
 monthly formula.
+
+### Door-open bonus
+
+Only the first staff member to claim the office door on a Dhaka date receives the
+5-minute bonus. The claim is stored separately from tracked time and starts as
+`pending`. The admin can accept or reject it from the daily report, monthly report or
+door-open review list.
+
+Accepted door-open time is always added to the monthly total:
+
+```
+total = formula above + outside-office time (if accepted) + accepted door-open time
+```
+
+Pending and rejected claims are shown in the reports but never increase the total.
 
 ---
 

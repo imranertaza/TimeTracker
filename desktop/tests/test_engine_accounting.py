@@ -487,6 +487,23 @@ def test_sync_payload_includes_away_fields() -> None:
     )
 
 
+def test_door_opening_api_calls() -> None:
+    print("\n-- door-open api --")
+    captured: list[tuple] = []
+
+    class StubApi(ApiClient):
+        def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+            captured.append((method, path, payload or {}))
+            return {}
+
+    api = StubApi("http://example.test")
+    api.claim_door_opening()
+    api.door_opening_today()
+
+    check("claim uses the claim endpoint", captured[0][:2], ("POST", "door-openings/claim"))
+    check("today uses the today endpoint", captured[1][:2], ("GET", "door-openings/today"))
+
+
 if __name__ == "__main__":
     test_durations_keep_their_seconds()
     test_engine_counts_the_wall_clock()
@@ -498,6 +515,7 @@ if __name__ == "__main__":
     test_away_mode_bypasses_inactivity_stop()
     test_restart_recovers_away_time()
     test_sync_payload_includes_away_fields()
+    test_door_opening_api_calls()
 
     print()
     if FAILURES:

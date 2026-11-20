@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\DoorOpening;
 use App\Models\User;
 use App\Models\WorkSession;
 use App\Support\WorkSchedule;
@@ -40,6 +41,7 @@ class ReportService
         ?string $mode = 'active',
         int $awaySeconds = 0,
         bool $includeAway = false,
+        int $doorOpenSeconds = 0,
     ): int {
         $mode = self::normaliseMode($mode);
         $total = $activeSeconds;
@@ -55,6 +57,9 @@ class ReportService
         if ($includeAway) {
             $total += $awaySeconds;
         }
+
+        // Accepted door-open time is always part of the generated total.
+        $total += $doorOpenSeconds;
 
         return $total;
     }
@@ -83,6 +88,11 @@ class ReportService
         $breaks = $user->breakSessions()
             ->whereIn('work_session_id', $sessionIds)
             ->get();
+
+        $doorOpening = $user->doorOpenings()
+            ->with('reviewer')
+            ->whereDate('claimed_on', $localDate->toDateString())
+            ->first();
 
         $activeSeconds = (int) $activity->sum('active_seconds');
         $idleSeconds = (int) $activity->sum('idle_seconds');
@@ -117,6 +127,10 @@ class ReportService
             'toilet_seconds' => $toiletSeconds,
             'status' => $running ? $running->status : ($sessions->isEmpty() ? 'not_started' : 'stopped'),
             'away' => (bool) ($running?->away),
+            'door_opening' => $doorOpening,
+            'door_open_claimed_seconds' => $doorOpening ? (int) $doorOpening->bonus_seconds : 0,
+            'door_open_seconds' => $doorOpening && $doorOpening->isAccepted() ? (int) $doorOpening->bonus_seconds : 0,
+            'door_open_status' => $doorOpening?->status ?? 'none',
             'last_seen_at' => $user->last_seen_at,
         ];
     }
@@ -150,6 +164,8 @@ class ReportService
             'break_seconds' => (int) $team->sum('break_seconds'),
             'namaz_seconds' => (int) $team->sum(fn (array $row) => $row['namaz']['total']),
             'toilet_seconds' => (int) $team->sum('toilet_seconds'),
+            'door_open_seconds' => (int) $team->sum('door_open_seconds'),
+            'door_open_pending' => $team->filter(fn (array $row) => $row['door_open_status'] === DoorOpening::STATUS_PENDING)->count(),
             'keystrokes' => (int) $team->sum('keystrokes'),
             'clicks' => (int) $team->sum('clicks'),
             'screenshots' => (int) $team->sum('screenshots'),
@@ -192,6 +208,16 @@ class ReportService
             ->whereIn('work_session_id', $sessionIds)
             ->get();
 
+        $doorOpenings = $user->doorOpenings()
+            ->with('reviewer')
+            ->whereDate('claimed_on', '>=', $monthStart->toDateString())
+            ->whereDate('claimed_on', '<', $nextMonth->toDateString())
+            ->orderBy('claimed_on')
+            ->get();
+        $doorByDate = $doorOpenings->keyBy(
+            fn (DoorOpening $opening) => $opening->claimed_on->format('Y-m-d')
+        );
+
         $days = [];
         for ($day = $monthStart; $day->lessThan($nextMonth); $day = $day->addDay()) {
             $days[$day->format('Y-m-d')] = [
@@ -201,6 +227,9 @@ class ReportService
                 'away_seconds' => 0,
                 'namaz_seconds' => 0,
                 'toilet_seconds' => 0,
+                'door_open_seconds' => 0,
+                'door_open_claimed_seconds' => 0,
+                'door_open_status' => 'none',
                 'total_seconds' => 0,
             ];
         }
@@ -228,6 +257,19 @@ class ReportService
             }
         }
 
+        foreach ($doorByDate as $key => $opening) {
+            if (! isset($days[$key])) {
+                continue;
+            }
+
+            $days[$key]['door_open_claimed_seconds'] = (int) $opening->bonus_seconds;
+            $days[$key]['door_open_status'] = $opening->status;
+
+            if ($opening->isAccepted()) {
+                $days[$key]['door_open_seconds'] = (int) $opening->bonus_seconds;
+            }
+        }
+
         foreach ($days as $key => $day) {
             $days[$key]['total_seconds'] = self::combinedTotal(
                 $day['active_seconds'],
@@ -236,6 +278,7 @@ class ReportService
                 $mode,
                 $day['away_seconds'],
                 $includeAway,
+                $day['door_open_seconds'],
             );
         }
 
@@ -250,6 +293,9 @@ class ReportService
         ];
         $namaz['total'] = $namaz['asor'] + $namaz['johor'] + $namaz['maghrib'];
         $toiletSeconds = (int) $breaks->where('type', 'toilet')->sum('duration_seconds');
+        $doorOpenSeconds = (int) $doorOpenings->where('status', DoorOpening::STATUS_ACCEPTED)->sum('bonus_seconds');
+        $doorOpenPendingSeconds = (int) $doorOpenings->where('status', DoorOpening::STATUS_PENDING)->sum('bonus_seconds');
+        $doorOpenRejectedSeconds = (int) $doorOpenings->where('status', DoorOpening::STATUS_REJECTED)->sum('bonus_seconds');
 
         return [
             'user' => $user,
@@ -265,6 +311,11 @@ class ReportService
             'clicks' => (int) $activity->sum('clicks'),
             'namaz' => $namaz,
             'toilet_seconds' => $toiletSeconds,
+            'door_openings' => $doorOpenings,
+            'door_open_seconds' => $doorOpenSeconds,
+            'door_open_pending_seconds' => $doorOpenPendingSeconds,
+            'door_open_rejected_seconds' => $doorOpenRejectedSeconds,
+            'door_open_pending' => $doorOpenings->where('status', DoorOpening::STATUS_PENDING)->count(),
             'total_seconds' => self::combinedTotal(
                 $activeSeconds,
                 $idleSeconds,
@@ -272,6 +323,7 @@ class ReportService
                 $mode,
                 $awaySeconds,
                 $includeAway,
+                $doorOpenSeconds,
             ),
             'mode' => $mode,
             'include_away' => $includeAway,
@@ -308,6 +360,9 @@ class ReportService
             'break_seconds' => (int) $team->sum('break_seconds'),
             'namaz_seconds' => (int) $team->sum(fn (array $row) => $row['namaz']['total']),
             'toilet_seconds' => (int) $team->sum('toilet_seconds'),
+            'door_open_seconds' => (int) $team->sum('door_open_seconds'),
+            'door_open_pending_seconds' => (int) $team->sum('door_open_pending_seconds'),
+            'door_open_pending' => (int) $team->sum('door_open_pending'),
             'total_seconds' => (int) $team->sum('total_seconds'),
             'keystrokes' => (int) $team->sum('keystrokes'),
             'clicks' => (int) $team->sum('clicks'),
@@ -334,6 +389,7 @@ class ReportService
                 'away_seconds' => $summary['away_seconds'],
                 'namaz_seconds' => $summary['namaz']['total'],
                 'toilet_seconds' => $summary['toilet_seconds'],
+                'door_open_seconds' => $summary['door_open_seconds'],
             ];
         }
 

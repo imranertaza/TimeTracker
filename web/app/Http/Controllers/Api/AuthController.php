@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\DoorOpeningService;
 use App\Support\WorkSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,6 +14,10 @@ use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
+    public function __construct(private readonly DoorOpeningService $doorOpenings)
+    {
+    }
+
     public function login(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -53,6 +58,8 @@ class AuthController extends Controller
             'user' => $this->userPayload($user),
             'server_time' => WorkSchedule::now()->toIso8601String(),
             'schedule' => WorkSchedule::apiPayload($user),
+            'door_opening' => $this->doorOpenings->todayPayload($user),
+            'door_opening_bonus_seconds' => $this->doorOpenings->bonusSeconds(),
         ]);
     }
 
@@ -64,6 +71,8 @@ class AuthController extends Controller
             'user' => $this->userPayload($user),
             'server_time' => WorkSchedule::now()->toIso8601String(),
             'schedule' => WorkSchedule::apiPayload($user),
+            'door_opening' => $this->doorOpenings->todayPayload($user),
+            'door_opening_bonus_seconds' => $this->doorOpenings->bonusSeconds(),
             'current_session' => $user->workSessions()
                 ->whereIn('status', ['running', 'paused'])
                 ->latest('started_at')

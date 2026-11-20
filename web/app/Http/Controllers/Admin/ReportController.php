@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\DoorOpening;
 use App\Models\OfficeSetting;
 use App\Models\User;
 use App\Services\ReportService;
 use App\Support\WorkSchedule;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -31,6 +33,16 @@ class ReportController extends Controller
         return view('admin.reports.monthly', $data);
     }
 
+    public function acceptDoorOpening(Request $request, DoorOpening $doorOpening): RedirectResponse
+    {
+        return $this->reviewDoorOpening($request, $doorOpening, DoorOpening::STATUS_ACCEPTED);
+    }
+
+    public function rejectDoorOpening(Request $request, DoorOpening $doorOpening): RedirectResponse
+    {
+        return $this->reviewDoorOpening($request, $doorOpening, DoorOpening::STATUS_REJECTED);
+    }
+
     public function export(Request $request): StreamedResponse
     {
         $data = $this->reportData($request);
@@ -45,7 +57,8 @@ class ReportController extends Controller
             fwrite($out, "\xEF\xBB\xBF");
             fputcsv($out, [
                 'Staff', 'Email', 'Date', 'Exact working', 'Idle', 'Outside office', 'Tracked', 'Asor Namaz', 'Johor Namaz',
-                'Maghrib Namaz', 'Total Namaz', 'Toilet Break', 'Keystrokes', 'Clicks', 'Screenshots', 'Status',
+                'Maghrib Namaz', 'Total Namaz', 'Toilet Break', 'Door-open claimed', 'Door-open status', 'Door-open accepted',
+                'Keystrokes', 'Clicks', 'Screenshots', 'Status',
             ]);
 
             foreach ($rows as $row) {
@@ -62,6 +75,9 @@ class ReportController extends Controller
                     $this->hms($row['namaz']['maghrib']),
                     $this->hms($row['namaz']['total']),
                     $this->hms($row['toilet_seconds']),
+                    $this->hms($row['door_open_claimed_seconds']),
+                    $row['door_open_status'],
+                    $this->hms($row['door_open_seconds']),
                     $row['keystrokes'],
                     $row['clicks'],
                     $row['screenshots'],
@@ -83,6 +99,7 @@ class ReportController extends Controller
         if ($data['includeAway']) {
             $formula .= ' + outside office time';
         }
+        $formula .= ' + accepted door-open time';
 
         $filename = 'monthly-time-report-'.$data['month']->format('Y-m').'.csv';
 
@@ -91,7 +108,8 @@ class ReportController extends Controller
             fwrite($out, "\xEF\xBB\xBF");
             fputcsv($out, [
                 'Staff', 'Email', 'Month', 'Exact working', 'Idle', 'Outside office', 'Asor Namaz', 'Johor Namaz',
-                'Maghrib Namaz', 'Total Namaz', 'Toilet Break', 'Total ('.$formula.')', 'Keystrokes', 'Clicks', 'Screenshots',
+                'Maghrib Namaz', 'Total Namaz', 'Toilet Break', 'Door-open accepted', 'Door-open pending',
+                'Total ('.$formula.')', 'Keystrokes', 'Clicks', 'Screenshots',
             ]);
 
             foreach ($rows as $row) {
@@ -107,6 +125,8 @@ class ReportController extends Controller
                     $this->hms($row['namaz']['maghrib']),
                     $this->hms($row['namaz']['total']),
                     $this->hms($row['toilet_seconds']),
+                    $this->hms($row['door_open_seconds']),
+                    $this->hms($row['door_open_pending_seconds']),
                     $this->hms($row['total_seconds']),
                     $row['keystrokes'],
                     $row['clicks'],
@@ -175,6 +195,14 @@ class ReportController extends Controller
             ? collect([$this->reports->monthly($selectedUser, $month, $mode, $includeAway)])
             : $this->reports->teamMonthly($month, $mode, $includeAway);
 
+        $doorOpenings = DoorOpening::query()
+            ->with(['user', 'reviewer'])
+            ->whereDate('claimed_on', '>=', $month->toDateString())
+            ->whereDate('claimed_on', '<', $month->addMonth()->toDateString())
+            ->when($selectedUser, fn ($query) => $query->where('user_id', $selectedUser->id))
+            ->orderBy('claimed_on')
+            ->get();
+
         return [
             'month' => $month,
             'mode' => $mode,
@@ -184,8 +212,23 @@ class ReportController extends Controller
             'selectedUser' => $selectedUser,
             'team' => $team,
             'summary' => $selectedUser ? $team->first() : null,
+            'doorOpenings' => $doorOpenings,
             'totals' => $this->reports->teamMonthlyTotals($team),
         ];
+    }
+
+    private function reviewDoorOpening(Request $request, DoorOpening $doorOpening, string $status): RedirectResponse
+    {
+        $doorOpening->forceFill([
+            'status' => $status,
+            'reviewed_by' => $request->user()->id,
+            'reviewed_at' => now(),
+        ])->save();
+
+        return back()->with(
+            'success',
+            "Door-open claim for {$doorOpening->user->name} on {$doorOpening->claimed_on->format('d M Y')} was {$status}."
+        );
     }
 
     private function hms(int $seconds): string

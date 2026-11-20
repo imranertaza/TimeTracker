@@ -7,7 +7,7 @@
     <div class="page-head">
         <div>
             <h2 class="page-title">Daily time report</h2>
-            <p class="page-description">Active, idle, outside-office, namaz and toilet break totals calculated from every synced desktop minute.</p>
+            <p class="page-description">Active, idle, outside-office, namaz, toilet and daily door-open bonus totals calculated from every synced desktop minute.</p>
         </div>
         <div class="toolbar">
             <a class="button button-secondary" href="{{ route('admin.reports.monthly', ['month' => $date->format('Y-m')]) }}">Monthly report</a>
@@ -38,7 +38,7 @@
         </div>
     </div>
 
-    <div class="grid grid-7 mb-3">
+    <div class="grid grid-8 mb-3">
         <div class="card stat-card tone-green">
             <div class="stat-label">Exact working</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['active_seconds']) }}</div>
@@ -63,6 +63,11 @@
             <div class="stat-label">Toilet total</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['toilet_seconds']) }}</div>
             <div class="stat-note">All staff today</div>
+        </div>
+        <div class="card stat-card tone-green">
+            <div class="stat-label">Door-open bonus</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($totals['door_open_seconds']) }}</div>
+            <div class="stat-note">{{ $totals['door_open_pending'] }} claim(s) waiting for review</div>
         </div>
         <div class="card stat-card tone-gray">
             <div class="stat-label">Keyboard / mouse</div>
@@ -98,6 +103,8 @@
                     <th>Maghrib</th>
                     <th>Namaz total</th>
                     <th>Toilet</th>
+                    <th>Door open</th>
+                    <th>Door decision</th>
                     <th>Keys / clicks</th>
                     <th>Shots</th>
                     <th></th>
@@ -122,6 +129,32 @@
                         <td class="num tone-purple">{{ \App\Support\Format::duration($row['namaz']['maghrib']) }}</td>
                         <td class="num strong">{{ \App\Support\Format::duration($row['namaz']['total']) }}</td>
                         <td class="num tone-blue">{{ \App\Support\Format::duration($row['toilet_seconds']) }}</td>
+                        <td class="num">
+                            @if($row['door_opening'])
+                                <span class="badge {{ $row['door_opening']->isAccepted() ? 'badge-success' : ($row['door_opening']->isRejected() ? 'badge-danger' : 'badge-warning') }}">
+                                    {{ ucfirst($row['door_opening']->status) }}
+                                </span>
+                                <div class="tiny muted">+{{ \App\Support\Format::duration($row['door_opening']->bonus_seconds) }} · {{ \App\Support\Format::time($row['door_opening']->claimed_at) }}</div>
+                            @else
+                                <span class="tiny muted">Not claimed</span>
+                            @endif
+                        </td>
+                        <td class="text-right">
+                            @if($row['door_opening'] && $row['door_opening']->isPending())
+                                <form method="POST" action="{{ route('admin.reports.door-openings.accept', $row['door_opening']) }}" style="display:inline">
+                                    @csrf
+                                    <button class="button button-sm" type="submit">Accept</button>
+                                </form>
+                                <form method="POST" action="{{ route('admin.reports.door-openings.reject', $row['door_opening']) }}" style="display:inline">
+                                    @csrf
+                                    <button class="button button-secondary button-sm" type="submit">Reject</button>
+                                </form>
+                            @elseif($row['door_opening'])
+                                <span class="tiny muted">Reviewed{{ $row['door_opening']->reviewer ? ' by '.$row['door_opening']->reviewer->name : '' }}</span>
+                            @else
+                                <span class="tiny muted">—</span>
+                            @endif
+                        </td>
                         <td class="num small">{{ number_format($row['keystrokes']) }} / {{ number_format($row['clicks']) }}</td>
                         <td class="num">{{ $row['screenshots'] }}</td>
                         <td class="text-right">
@@ -129,7 +162,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="14"><div class="empty">No staff data for this date.</div></td></tr>
+                    <tr><td colspan="16"><div class="empty">No staff data for this date.</div></td></tr>
                 @endforelse
                 </tbody>
             </table>

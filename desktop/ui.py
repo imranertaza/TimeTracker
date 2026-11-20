@@ -88,6 +88,15 @@ class TrackerApp:
         except json.JSONDecodeError:
             self.user = None
 
+        cached_door = self.db.get_setting("door_opening_json")
+        try:
+            self.door_opening = json.loads(cached_door) if cached_door else None
+        except json.JSONDecodeError:
+            self.door_opening = None
+        # A cached claim from a previous day must not block today's button.
+        if self.door_opening and self.door_opening.get("date") != dhaka_now().date().isoformat():
+            self.door_opening = None
+
         self.view = "login"
         self._tick_job: str | None = None
         self._last_activity_refresh = 0.0
@@ -96,6 +105,8 @@ class TrackerApp:
         self._session_display_uuid: str | None = None
         self._pending_settings: queue.Queue = queue.Queue()
         self.settings_applied_at: datetime | None = None
+        self._door_busy = False
+        self._last_door_refresh = 0.0
 
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build_login()
@@ -302,8 +313,12 @@ class TrackerApp:
                 self.db.set_setting("api_url", api_url)
                 self.db.set_setting("api_token", data["token"])
                 self.db.set_setting("user_json", json.dumps(data["user"]))
+                self.db.set_setting("door_opening_json", json.dumps(data.get("door_opening")))
                 self.db.set_setting("last_email", email)
-                self.root.after(0, lambda: self._login_success(api_url, data["token"], data["user"]))
+                self.root.after(
+                    0,
+                    lambda: self._login_success(api_url, data["token"], data["user"], data.get("door_opening")),
+                )
             except ApiError as exc:
                 self.root.after(0, lambda: self._login_failed(str(exc)))
             except Exception as exc:  # pragma: no cover
@@ -316,11 +331,12 @@ class TrackerApp:
         self._set_login_busy(False)
         self._show_login_error(message)
 
-    def _login_success(self, api_url: str, token: str, user: dict) -> None:
+    def _login_success(self, api_url: str, token: str, user: dict, door_opening: dict | None = None) -> None:
         self._set_login_busy(False)
         self.api_url = api_url
         self.token = token
         self.user = user
+        self.door_opening = door_opening
         self.sync.trigger()
         self.settings.reset()
         self._build_main()
@@ -340,6 +356,9 @@ class TrackerApp:
                 data = client.me()
                 apply_schedule_payload(data.get("schedule"), self.db)
                 self.db.set_setting("user_json", json.dumps(data["user"]))
+                if "door_opening" in data:
+                    self.db.set_setting("door_opening_json", json.dumps(data.get("door_opening")))
+                    self.door_opening = data.get("door_opening")
                 self.root.after(0, lambda: self._auto_login_done(api_url, data["user"], None))
             except ApiError as exc:
                 if exc.is_auth_error:
@@ -484,6 +503,29 @@ class TrackerApp:
             )
             self.break_buttons[break_type] = button
 
+        door_row = tk.Frame(controls, bg=SURFACE)
+        door_row.pack(fill="x", pady=(2, 0))
+        self.door_button = self._button(
+            door_row,
+            "I opened the office door · +5 min",
+            self._claim_door,
+            bg=GREEN_SOFT,
+            fg=GREEN_DARK,
+            font=(FONT, 9, "bold"),
+        )
+        self.door_button.pack(fill="x")
+        self.door_status = tk.Label(
+            controls,
+            text="",
+            bg=SURFACE,
+            fg=MUTED,
+            font=(FONT, 8),
+            anchor="w",
+            justify="left",
+            wraplength=560,
+        )
+        self.door_status.pack(fill="x", pady=(6, 0))
+
         # Metrics
         metrics_head = tk.Frame(right_col, bg=BG)
         metrics_head.pack(fill="x", pady=(0, 8))
@@ -602,6 +644,7 @@ class TrackerApp:
 
         self._refresh_autostart_button()
         self._append_log("Tracker ready. Office hours and idle rules are enforced.")
+        self._render_door_status()
         if self.engine.resume_if_possible():
             self.sync.trigger()
         self._tick_loop()
@@ -809,6 +852,162 @@ class TrackerApp:
         self.sync.trigger()
         self._append_log("Manual sync requested.")
 
+    # ------------------------------------------------------------------ door bonus
+    def _claim_door(self) -> None:
+        if self._door_busy or not self.token:
+            return
+        opening = self.door_opening or {}
+        if opening.get("is_mine"):
+            return
+        if not messagebox.askyesno(
+            "Claim the door-open bonus?",
+            "Only the first staff member to claim each day receives the 5-minute bonus. "
+            "The admin will then accept or reject it.\n\nClaim it now?",
+            parent=self.root,
+        ):
+            return
+
+        self._door_busy = True
+        self._render_door_status()
+        api_url, token = self.api_url, self.token
+
+        def worker() -> None:
+            try:
+                data = ApiClient(api_url, token).claim_door_opening()
+                self.root.after(0, lambda: self._door_claim_done(data, None))
+            except ApiError as exc:
+                self.root.after(0, lambda error=exc: self._door_claim_done(error.payload or {}, error))
+            except Exception as exc:  # pragma: no cover
+                log.exception("Door-open claim failed")
+                self.root.after(
+                    0,
+                    lambda error=exc: self._door_claim_done({}, ApiError(f"Unexpected error: {error}")),
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _door_claim_done(self, data: dict, error: ApiError | None) -> None:
+        self._door_busy = False
+        opening = data.get("door_opening")
+        if opening:
+            self.door_opening = opening
+            self.db.set_setting("door_opening_json", json.dumps(opening))
+
+        if error is not None and error.status != 409:
+            self._render_door_status()
+            self._append_log(f"Door-open claim failed: {error}")
+            messagebox.showerror("Door-open bonus", str(error), parent=self.root)
+            return
+
+        self._render_door_status()
+        if error is not None:
+            winner = (opening or {}).get("user", {}).get("name", "another staff member")
+            self._append_log(f"Door-open bonus already claimed by {winner} today.")
+            messagebox.showinfo(
+                "Door-open bonus",
+                f"Today's door-open bonus was already claimed by {winner}.",
+                parent=self.root,
+            )
+        elif data.get("claimed"):
+            self._append_log(
+                "Door-open bonus claimed. Waiting for admin approval."
+                if not data.get("already_claimed")
+                else "You already claimed today's door-open bonus."
+            )
+
+    def _refresh_door_status_async(self) -> None:
+        if self._door_busy or not self.token:
+            return
+        api_url, token = self.api_url, self.token
+
+        def worker() -> None:
+            try:
+                data = ApiClient(api_url, token).door_opening_today()
+            except Exception:
+                return
+            self.root.after(0, lambda: self._apply_door_status(data.get("door_opening")))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_door_status(self, opening: dict | None) -> None:
+        self.door_opening = opening
+        self.db.set_setting("door_opening_json", json.dumps(opening))
+        self._render_door_status()
+
+    def _render_door_status(self) -> None:
+        button = getattr(self, "door_button", None)
+        status = getattr(self, "door_status", None)
+        if button is None or status is None:
+            return
+
+        opening = self.door_opening or {}
+        bonus_seconds = int(opening.get("bonus_seconds") or 300)
+        bonus_minutes = max(1, round(bonus_seconds / 60))
+        claim_label = f"I opened the office door · +{bonus_minutes} min"
+
+        try:
+            if not opening:
+                button.configure(
+                    text=claim_label,
+                    state="normal" if not self._door_busy else "disabled",
+                    bg=GREEN_SOFT,
+                    fg=GREEN_DARK,
+                    activebackground=GREEN_SOFT,
+                )
+                status.configure(
+                    text="Not claimed today. The first staff member to claim gets the daily door-open bonus.",
+                    fg=MUTED,
+                )
+                return
+
+            claimed_at = parse_iso(opening.get("claimed_at"))
+            claimed_text = format_local(claimed_at, "%I:%M %p") if claimed_at else "earlier today"
+            name = (opening.get("user") or {}).get("name") or "another staff member"
+
+            if opening.get("is_mine"):
+                state = opening.get("status")
+                if state == "accepted":
+                    text = (
+                        f"Admin accepted your +{bonus_minutes} min door-open bonus. "
+                        "It is included in your monthly total."
+                    )
+                    button_text, fg = f"Door bonus accepted · +{bonus_minutes} min", GREEN_DARK
+                elif state == "rejected":
+                    text = f"Admin rejected today's +{bonus_minutes} min door-open bonus."
+                    button_text, fg = "Door bonus rejected", RED
+                else:
+                    text = (
+                        f"You claimed today's +{bonus_minutes} min door-open bonus at {claimed_text}. "
+                        "Waiting for admin approval."
+                    )
+                    button_text, fg = "Door bonus claimed · pending approval", ORANGE
+                button.configure(
+                    text=button_text,
+                    state="disabled",
+                    bg=SOFT,
+                    fg=fg,
+                    activebackground=SOFT,
+                )
+                status.configure(text=text, fg=fg)
+                return
+
+            button.configure(
+                text="Door bonus already claimed today",
+                state="disabled",
+                bg=SOFT,
+                fg=MUTED,
+                activebackground=SOFT,
+            )
+            status.configure(
+                text=(
+                    f"Today's door-open bonus was claimed by {name} at {claimed_text}. "
+                    "Only the first staff member each day receives it."
+                ),
+                fg=MUTED,
+            )
+        except tk.TclError:
+            pass
+
     def _toggle_autostart(self) -> None:
         try:
             if autostart.is_installed():
@@ -846,6 +1045,8 @@ class TrackerApp:
         self.settings.stop()
         self.db.set_setting("api_token", None)
         self.db.set_setting("user_json", None)
+        self.db.set_setting("door_opening_json", None)
+        self.door_opening = None
         if token:
             def worker() -> None:
                 try:
@@ -874,6 +1075,9 @@ class TrackerApp:
             if now - self._last_activity_refresh >= 5:
                 self._refresh_activity_table()
                 self._last_activity_refresh = now
+            if now - self._last_door_refresh >= 30:
+                self._last_door_refresh = now
+                self._refresh_door_status_async()
         except Exception as exc:  # pragma: no cover
             log.exception("UI tick failed")
             self._append_log(f"UI warning: {exc}")

@@ -71,6 +71,11 @@ class User extends Authenticatable
         return $this->hasMany(Screenshot::class);
     }
 
+    public function doorOpenings(): HasMany
+    {
+        return $this->hasMany(DoorOpening::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === 'admin';

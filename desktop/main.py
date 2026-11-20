@@ -9,7 +9,7 @@ import traceback
 import tkinter as tk
 from tkinter import messagebox
 
-from config import APP_NAME, LOG_PATH
+from config import APP_NAME, ICON_PATH, LOG_PATH
 from ui import TrackerApp
 
 MUTEX_NAME = "Global\\OfficeTimeTracker-Dhaka-8A4C2F1D"
@@ -42,6 +42,18 @@ def enable_dpi_awareness() -> None:
             pass
 
 
+def set_app_user_model_id() -> None:
+    """Show our icon in the Windows taskbar instead of pythonw.exe's icon."""
+    if not hasattr(ctypes, "windll"):
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "OfficeTimeTracker.Dhaka.1"
+        )
+    except Exception:
+        pass
+
+
 def acquire_single_instance() -> bool:
     global _mutex_handle
     if not hasattr(ctypes, "windll"):
@@ -51,6 +63,22 @@ def acquire_single_instance() -> bool:
     if last_error == 183:  # ERROR_ALREADY_EXISTS
         return False
     return True
+
+
+def apply_window_icon(root: tk.Tk) -> None:
+    """Use the bundled icon for the window, taskbar and dialogs."""
+    try:
+        root.iconbitmap(str(ICON_PATH))
+        return
+    except Exception:
+        pass
+
+    # Tk on non-Windows platforms can still show a PNG title-bar icon.
+    try:
+        root._app_icon = tk.PhotoImage(file=str(ICON_PATH.with_suffix(".png")))
+        root.iconphoto(True, root._app_icon)
+    except Exception:
+        pass
 
 
 def report_callback_exception(exc_type, exc_value, exc_tb) -> None:
@@ -71,15 +99,18 @@ def report_callback_exception(exc_type, exc_value, exc_tb) -> None:
 def main() -> int:
     configure_logging()
     enable_dpi_awareness()
+    set_app_user_model_id()
 
     if not acquire_single_instance():
         root = tk.Tk()
+        apply_window_icon(root)
         root.withdraw()
         messagebox.showinfo(APP_NAME, "Office Time Tracker is already running.")
         root.destroy()
         return 0
 
     root = tk.Tk()
+    apply_window_icon(root)
     root.report_callback_exception = report_callback_exception
     try:
         TrackerApp(root)

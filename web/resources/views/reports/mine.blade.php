@@ -1,13 +1,13 @@
 @extends('layouts.app')
 
 @section('title', 'My reports')
-@section('subtitle', 'Daily and monthly exact working, idle, namaz and toilet time')
+@section('subtitle', 'Daily and monthly exact working, idle, namaz, toilet and door-open time')
 
 @section('content')
     <div class="page-head">
         <div>
             <h2 class="page-title">My time reports</h2>
-            <p class="page-description">Your exact working time, idle time, namaz and toilet break time for any day or month.</p>
+            <p class="page-description">Your exact working time, idle time, outside-office time, namaz and toilet breaks, plus the daily door-open bonus you claimed.</p>
         </div>
         <div class="toolbar">
             <form class="toolbar" method="GET" action="{{ route('reports.mine') }}">
@@ -46,7 +46,7 @@
             <a class="button button-secondary button-sm" href="{{ route('dashboard', ['date' => $date->format('Y-m-d')]) }}">Open timesheet</a>
         </div>
         <div class="card-pad">
-            <div class="grid grid-6">
+            <div class="grid grid-7">
                 <div class="card stat-card tone-green">
                     <div class="stat-label">Exact working</div>
                     <div class="stat-value">{{ \App\Support\Format::duration($summary['active_seconds']) }}</div>
@@ -72,10 +72,25 @@
                     <div class="stat-value">{{ \App\Support\Format::duration($summary['toilet_seconds']) }}</div>
                     <div class="stat-note">Today total</div>
                 </div>
+                <div class="card stat-card tone-green">
+                    <div class="stat-label">Door-open bonus</div>
+                    <div class="stat-value">{{ \App\Support\Format::duration($summary['door_open_claimed_seconds']) }}</div>
+                    <div class="stat-note">
+                        @if($summary['door_open_status'] === 'accepted')
+                            Accepted in your total
+                        @elseif($summary['door_open_status'] === 'pending')
+                            Waiting for admin approval
+                        @elseif($summary['door_open_status'] === 'rejected')
+                            Rejected by admin
+                        @else
+                            Not claimed today
+                        @endif
+                    </div>
+                </div>
                 <div class="card stat-card tone-blue">
                     <div class="stat-label">Tracked</div>
                     <div class="stat-value">{{ \App\Support\Format::duration($summary['tracked_seconds']) }}</div>
-                    <div class="stat-note">Exact working + idle</div>
+                    <div class="stat-note">Exact working + idle + outside office</div>
                 </div>
             </div>
         </div>
@@ -114,11 +129,12 @@
                 <div class="card-subtitle">
                     Total formula set by the admin: {{ $modes[$mode] }}
                     · Outside-office time {{ $includeAway ? 'accepted in the total' : 'excluded from the total' }}
+                    · Accepted door-open time is included
                 </div>
             </div>
         </div>
         <div class="card-pad">
-            <div class="grid grid-6">
+            <div class="grid grid-7">
                 <div class="card stat-card tone-green">
                     <div class="stat-label">Exact working</div>
                     <div class="stat-value">{{ \App\Support\Format::duration($monthly['active_seconds']) }}</div>
@@ -144,16 +160,24 @@
                     <div class="stat-value">{{ \App\Support\Format::duration($monthly['toilet_seconds']) }}</div>
                     <div class="stat-note">Whole month</div>
                 </div>
+                <div class="card stat-card tone-green">
+                    <div class="stat-label">Door-open received</div>
+                    <div class="stat-value">{{ \App\Support\Format::duration($monthly['door_open_seconds']) }}</div>
+                    <div class="stat-note">
+                        {{ \App\Support\Format::duration($monthly['door_open_pending_seconds']) }} pending
+                        · {{ \App\Support\Format::duration($monthly['door_open_rejected_seconds']) }} rejected
+                    </div>
+                </div>
                 <div class="card stat-card tone-blue">
                     <div class="stat-label">Total working time</div>
                     <div class="stat-value">{{ \App\Support\Format::duration($monthly['total_seconds']) }}</div>
-                    <div class="stat-note">{{ $modes[$mode] }}{{ $includeAway ? ' + outside office' : '' }}</div>
+                    <div class="stat-note">{{ $modes[$mode] }}{{ $includeAway ? ' + outside office' : '' }} + accepted door-open</div>
                 </div>
             </div>
         </div>
         <div class="table-wrap">
             <table>
-                <thead><tr><th>Date</th><th>Exact working</th><th>Idle</th><th>Outside office</th><th>Namaz</th><th>Toilet</th><th>Total</th></tr></thead>
+                <thead><tr><th>Date</th><th>Exact working</th><th>Idle</th><th>Outside office</th><th>Namaz</th><th>Toilet</th><th>Door open</th><th>Total</th></tr></thead>
                 <tbody>
                 @foreach($monthly['days'] as $day)
                     <tr>
@@ -163,6 +187,14 @@
                         <td class="num tone-blue">{{ \App\Support\Format::duration($day['away_seconds']) }}</td>
                         <td class="num tone-purple">{{ \App\Support\Format::duration($day['namaz_seconds']) }}</td>
                         <td class="num tone-blue">{{ \App\Support\Format::duration($day['toilet_seconds']) }}</td>
+                        <td class="num">
+                            @if($day['door_open_status'] === 'none')
+                                <span class="tiny muted">—</span>
+                            @else
+                                <span class="badge {{ $day['door_open_status'] === 'accepted' ? 'badge-success' : ($day['door_open_status'] === 'rejected' ? 'badge-danger' : 'badge-warning') }}">{{ ucfirst($day['door_open_status']) }}</span>
+                                <div class="tiny muted">{{ \App\Support\Format::duration($day['door_open_seconds']) }} accepted</div>
+                            @endif
+                        </td>
                         <td class="num strong">{{ \App\Support\Format::duration($day['total_seconds']) }}</td>
                     </tr>
                 @endforeach
