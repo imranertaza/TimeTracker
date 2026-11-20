@@ -46,10 +46,10 @@ Built for an office in **Dhaka, Bangladesh (Asia/Dhaka, UTC+6)**.
 - **Admin dashboard:** live online staff, exact working time, idle time, outside-office time (with an "Away" badge on live sessions), namaz and toilet totals, keyboard/mouse counts, screenshots and last heartbeat.
 - **Office time settings:** one global office schedule for every staff member, plus support for any number of office windows and an optional custom office schedule for any individual staff member. The global idle/stop timers and every namaz/toilet break allowance are configured here, with explicit global-or-custom choices per staff member under Staff accounts. Desktop apps receive the schedule on login and on every sync.
 - **Live setting updates:** any change made in the admin panel (global office hours, idle/stop timers, screenshot interval, namaz/toilet allowances or a staff member's custom schedule) reaches every running desktop app within about 2 seconds. The app re-renders its office rules, break buttons and window badge and enforces the new hours immediately.
-- **Daily reports:** filter by date and staff member; exact working, idle, outside-office, Asor, Johor and Maghrib namaz, every staff member's total toilet break time, and the daily door-open claim with accept/reject actions; CSV export.
+- **Daily reports:** filter by date and staff member; exact working, idle, outside-office, Asor, Johor and Maghrib namaz, every staff member's total toilet break time, the generated total time, and the daily door-open claim with accept/reject actions; CSV export.
 - **Exact time reporting:** durations never lose their seconds and every session shows its start, end and elapsed wall clock time. A session from 08:20:40 to 08:25:00 therefore reads "Elapsed 4m 20s" and "Exact working 4m 18s" instead of a rounded "4m" that looked like a missing minute.
 - **Monthly reports:** exact working, idle, outside-office, namaz, toilet and door-open totals for every staff member, daily breakdown, door-open review list, and CSV export.
-- **Monthly total-time formula:** the admin can generate the monthly total as exact working only, exact + idle, exact + namaz, or exact + idle + namaz. The chosen formula is also used on staff reports. Outside-office time is an extra add-on: the admin chooses **Accept and add it to the total** when generating the monthly report, and the decision is saved as the default for the staff report. Accepted door-open bonus time is always added to the total.
+- **Daily and monthly total-time formula:** the admin can generate either total as exact working only, exact + idle, exact + namaz, or exact + idle + namaz. The chosen formula is shared by both reports and is used on staff reports. Outside-office time is an extra add-on: the admin chooses **Accept and add it to the total** when generating either report, and the decision is saved as the default for staff reports. Accepted door-open bonus time is always added to both totals.
 - **Staff management:** create, edit, deactivate, reset password; set a custom office time, custom idle/stop timers and custom Asor/Johor/Maghrib/toilet break allowances per staff member, each with an explicit "use global" or "custom" choice; deactivation revokes the desktop API token. Only the admin can change these settings.
 - **Staff dashboard:** personal exact working/idle/outside-office/namaz/toilet/door-open totals, 7-day chart, session history, breaks and screenshots.
 - **Staff reports:** each staff member can view their own daily and monthly exact working, idle, outside-office, namaz, toilet, door-open and total time, including whether the admin accepted away time and door-open claims.
@@ -173,10 +173,11 @@ This listens on `0.0.0.0:8000`, so staff PCs can use `http://SERVER-IP:8000/api/
 - The Laravel server recalculates session totals from synced minute rows and break rows, so a modified client cannot simply inflate totals.
 - Daily reports use Asia/Dhaka day boundaries even though timestamps are stored in UTC.
 
-### Monthly total-time formula
+### Daily and monthly total-time formula
 
-Exact working time is the active keyboard/mouse time. The admin selects the formula
-used for monthly totals:
+Exact working time is the active keyboard/mouse time. The same formula is used for
+daily and monthly totals, in both the admin and staff panels. The admin selects it
+while generating either report:
 
 ```
 total = exact working time
@@ -185,20 +186,20 @@ total = exact working time + namaz break time
 total = exact working time + idle time + namaz break time
 ```
 
-The selected formula is saved as the default and is used on staff monthly reports.
-The admin can change it while generating any monthly report. Toilet break time is
-reported separately and is not part of these total-time formulas.
+The selected formula is saved as the default and is used on staff daily and monthly
+reports. The admin can change it from either report. Toilet break time is reported
+separately and is not part of these total-time formulas.
 
-Outside-office time is not included automatically. The monthly report has an
-**Accept and add it to the total** checkbox; when ticked, the chosen formula becomes:
+Outside-office time is not included automatically. Both daily and monthly reports
+have an **Accept and add it to the total** checkbox; when ticked, the chosen formula
+becomes:
 
 ```
 total = formula above + outside-office time
 ```
 
-The decision is saved to office settings, so staff reports show the same accepted or
-excluded value. Daily reports always show away time separately, without changing the
-monthly formula.
+The decision is saved to office settings, so staff daily and monthly reports show the
+same accepted or excluded value.
 
 ### Door-open bonus
 
@@ -207,7 +208,7 @@ Only the first staff member to claim the office door on a Dhaka date receives th
 `pending`. The admin can accept or reject it from the daily report, monthly report or
 door-open review list.
 
-Accepted door-open time is always added to the monthly total:
+Accepted door-open time is always added to daily and monthly totals:
 
 ```
 total = formula above + outside-office time (if accepted) + accepted door-open time

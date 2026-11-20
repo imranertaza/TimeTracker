@@ -647,6 +647,101 @@ class OfficeSettingsAndReportsTest extends TestCase
         $this->actingAs($staff)->get('/admin/reports/monthly')->assertForbidden();
     }
 
+    public function test_daily_reports_apply_the_total_time_formula_for_admin_and_staff(): void
+    {
+        $this->seed();
+        $admin = User::query()->where('email', 'admin@officetracker.test')->firstOrFail();
+        $staff = User::query()->where('email', 'staff@officetracker.test')->firstOrFail();
+
+        $startedAt = \Carbon\CarbonImmutable::parse('2026-11-09 10:00:00', 'Asia/Dhaka')->utc();
+        $breakStart = \Carbon\CarbonImmutable::parse('2026-11-09 11:00:00', 'Asia/Dhaka')->utc();
+
+        $session = WorkSession::query()->create([
+            'uuid' => (string) Str::uuid(),
+            'user_id' => $staff->id,
+            'started_at' => $startedAt,
+            'ended_at' => $startedAt->addHours(4),
+            'status' => 'stopped',
+            'active_seconds' => 3600,
+            'idle_seconds' => 600,
+            'away_seconds' => 1200,
+            'break_seconds' => 2100,
+        ]);
+
+        ActivityMinute::query()->create([
+            'work_session_id' => $session->id,
+            'user_id' => $staff->id,
+            'minute_start' => $startedAt,
+            'keystrokes' => 100,
+            'clicks' => 20,
+            'active_seconds' => 3600,
+            'idle_seconds' => 600,
+            'away_seconds' => 1200,
+            'is_idle' => false,
+        ]);
+
+        BreakSession::query()->create([
+            'uuid' => (string) Str::uuid(),
+            'work_session_id' => $session->id,
+            'user_id' => $staff->id,
+            'type' => 'asor',
+            'started_at' => $breakStart,
+            'ended_at' => $breakStart->addMinutes(20),
+            'duration_seconds' => 1200,
+            'completed' => true,
+        ]);
+
+        BreakSession::query()->create([
+            'uuid' => (string) Str::uuid(),
+            'work_session_id' => $session->id,
+            'user_id' => $staff->id,
+            'type' => 'maghrib',
+            'started_at' => $breakStart->addHours(1),
+            'ended_at' => $breakStart->addHours(1)->addMinutes(15),
+            'duration_seconds' => 900,
+            'completed' => true,
+        ]);
+
+        $reports = app(ReportService::class);
+        $this->assertSame(3600, $reports->daily($staff, '2026-11-09', 'active')['total_seconds']);
+        $this->assertSame(4200, $reports->daily($staff, '2026-11-09', 'active_idle')['total_seconds']);
+        $this->assertSame(5700, $reports->daily($staff, '2026-11-09', 'active_namaz')['total_seconds']);
+        $this->assertSame(6300, $reports->daily($staff, '2026-11-09', 'active_idle_namaz')['total_seconds']);
+        $this->assertSame(4800, $reports->daily($staff, '2026-11-09', 'active', true)['total_seconds']);
+        $this->assertSame(7500, $reports->daily($staff, '2026-11-09', 'active_idle_namaz', true)['total_seconds']);
+
+        $this->actingAs($admin)
+            ->get('/admin/reports?date=2026-11-09&mode=active_idle_namaz&include_away=1')
+            ->assertOk()
+            ->assertSee('Daily time report')
+            ->assertSee('Exact working time + idle time + namaz break time')
+            ->assertSee('Generated total')
+            ->assertSee('2h 05m');
+
+        $this->assertSame('active_idle_namaz', OfficeSetting::current()->total_time_mode);
+        $this->assertTrue((bool) OfficeSetting::current()->total_time_include_away);
+
+        $this->actingAs($admin)
+            ->get('/admin/reports?date=2026-11-09&user_id='.$staff->id)
+            ->assertOk()
+            ->assertSee('Total (Exact working time + idle time + namaz break time + outside office + door open)')
+            ->assertSee('2h 05m');
+
+        $csv = $this->actingAs($admin)
+            ->get('/admin/reports/export?date=2026-11-09&mode=active_idle_namaz&include_away=1')
+            ->assertOk()
+            ->streamedContent();
+        $this->assertStringContainsString('Total (', $csv);
+        $this->assertStringContainsString('02:05:00', $csv);
+
+        $this->actingAs($staff)
+            ->get('/my-reports?date=2026-11-09&month=2026-11')
+            ->assertOk()
+            ->assertSee('Total working time')
+            ->assertSee('Exact working time + idle time + namaz break time')
+            ->assertSee('2h 05m');
+    }
+
     public function test_admin_can_accept_away_time_in_monthly_totals_and_staff_sees_the_decision(): void
     {
         $this->seed();

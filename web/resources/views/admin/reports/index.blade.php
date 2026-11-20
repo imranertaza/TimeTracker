@@ -7,10 +7,10 @@
     <div class="page-head">
         <div>
             <h2 class="page-title">Daily time report</h2>
-            <p class="page-description">Active, idle, outside-office, namaz, toilet and daily door-open bonus totals calculated from every synced desktop minute.</p>
+            <p class="page-description">Active, idle, outside-office, namaz, toilet and daily door-open bonus totals calculated from every synced desktop minute. Choose the formula used to generate the daily total.</p>
         </div>
         <div class="toolbar">
-            <a class="button button-secondary" href="{{ route('admin.reports.monthly', ['month' => $date->format('Y-m')]) }}">Monthly report</a>
+            <a class="button button-secondary" href="{{ route('admin.reports.monthly', ['month' => $date->format('Y-m'), 'mode' => $mode, 'include_away' => $includeAway ? 1 : 0]) }}">Monthly report</a>
             <a class="button button-secondary" href="{{ route('admin.reports.export', request()->query()) }}">Export CSV</a>
         </div>
     </div>
@@ -31,6 +31,22 @@
                         @endforeach
                     </select>
                 </div>
+                <div>
+                    <label class="tiny muted strong" for="mode" style="display:block;margin-bottom:5px">Total time formula</label>
+                    <select class="input input-sm" id="mode" name="mode">
+                        @foreach($modes as $value => $label)
+                            <option value="{{ $value }}" @selected($mode === $value)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="tiny muted strong" for="include_away" style="display:block;margin-bottom:5px">Outside-office time</label>
+                    <label class="field check" style="margin:0;padding:9px 10px;border:1px solid var(--border);border-radius:10px">
+                        <input type="hidden" name="include_away" value="0">
+                        <input id="include_away" name="include_away" type="checkbox" value="1" @checked($includeAway)>
+                        <span style="font-weight:500">Accept and add it to the total</span>
+                    </label>
+                </div>
                 <div style="align-self:flex-end">
                     <button class="button button-sm" type="submit">Generate report</button>
                 </div>
@@ -38,7 +54,7 @@
         </div>
     </div>
 
-    <div class="grid grid-8 mb-3">
+    <div class="grid grid-9 mb-3">
         <div class="card stat-card tone-green">
             <div class="stat-label">Exact working</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['active_seconds']) }}</div>
@@ -69,6 +85,11 @@
             <div class="stat-value">{{ \App\Support\Format::duration($totals['door_open_seconds']) }}</div>
             <div class="stat-note">{{ $totals['door_open_pending'] }} claim(s) waiting for review</div>
         </div>
+        <div class="card stat-card tone-blue">
+            <div class="stat-label">Generated total</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($totals['total_seconds']) }}</div>
+            <div class="stat-note">{{ $modes[$mode] }}{{ $includeAway ? ' + outside office' : '' }} + accepted door-open</div>
+        </div>
         <div class="card stat-card tone-gray">
             <div class="stat-label">Keyboard / mouse</div>
             <div class="stat-value">{{ number_format($totals['keystrokes']) }}</div>
@@ -85,7 +106,7 @@
         <div class="card-head">
             <div>
                 <h3 class="card-title">{{ $selectedUser ? $selectedUser->name : 'All staff' }} · {{ $date->format('d M Y') }}</h3>
-                <div class="card-subtitle">{{ $team->count() }} row(s) · times shown in Dhaka time</div>
+                <div class="card-subtitle">{{ $team->count() }} row(s) · times shown in Dhaka time · Total formula: {{ $modes[$mode] }}{{ $includeAway ? ' + outside office time' : '' }} + accepted door-open time</div>
             </div>
         </div>
         <div class="table-wrap">
@@ -105,6 +126,7 @@
                     <th>Toilet</th>
                     <th>Door open</th>
                     <th>Door decision</th>
+                    <th>Total ({{ $modes[$mode] }}{{ $includeAway ? ' + outside office' : '' }} + door open)</th>
                     <th>Keys / clicks</th>
                     <th>Shots</th>
                     <th></th>
@@ -155,14 +177,15 @@
                                 <span class="tiny muted">—</span>
                             @endif
                         </td>
+                        <td class="num strong">{{ \App\Support\Format::duration($row['total_seconds']) }}</td>
                         <td class="num small">{{ number_format($row['keystrokes']) }} / {{ number_format($row['clicks']) }}</td>
                         <td class="num">{{ $row['screenshots'] }}</td>
                         <td class="text-right">
-                            <a class="button button-secondary button-sm" href="{{ route('admin.reports.index', ['date' => $date->format('Y-m-d'), 'user_id' => $row['user']->id]) }}">View</a>
+                            <a class="button button-secondary button-sm" href="{{ route('admin.reports.index', ['date' => $date->format('Y-m-d'), 'user_id' => $row['user']->id, 'mode' => $mode, 'include_away' => $includeAway ? 1 : 0]) }}">View</a>
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="16"><div class="empty">No staff data for this date.</div></td></tr>
+                    <tr><td colspan="17"><div class="empty">No staff data for this date.</div></td></tr>
                 @endforelse
                 </tbody>
             </table>

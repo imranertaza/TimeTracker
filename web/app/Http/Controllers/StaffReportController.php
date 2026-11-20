@@ -33,7 +33,7 @@ class StaffReportController extends Controller
 
         return view('reports.mine', [
             'date' => $date,
-            'summary' => $this->reports->daily($user, $date),
+            'summary' => $this->reports->daily($user, $date, $mode, $includeAway),
             'month' => $month,
             'monthly' => $this->reports->monthly($user, $month, $mode, $includeAway),
             'mode' => $mode,

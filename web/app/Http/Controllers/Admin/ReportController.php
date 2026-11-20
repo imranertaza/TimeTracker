@@ -50,15 +50,16 @@ class ReportController extends Controller
             ? collect([$data['summary']])
             : $data['team'];
 
+        $formula = $this->formulaLabel($data['mode'], $data['includeAway']);
         $filename = 'time-report-'.$data['date']->format('Y-m-d').'.csv';
 
-        return response()->streamDownload(function () use ($rows): void {
+        return response()->streamDownload(function () use ($rows, $formula): void {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
             fputcsv($out, [
                 'Staff', 'Email', 'Date', 'Exact working', 'Idle', 'Outside office', 'Tracked', 'Asor Namaz', 'Johor Namaz',
                 'Maghrib Namaz', 'Total Namaz', 'Toilet Break', 'Door-open claimed', 'Door-open status', 'Door-open accepted',
-                'Keystrokes', 'Clicks', 'Screenshots', 'Status',
+                'Total ('.$formula.')', 'Keystrokes', 'Clicks', 'Screenshots', 'Status',
             ]);
 
             foreach ($rows as $row) {
@@ -78,6 +79,7 @@ class ReportController extends Controller
                     $this->hms($row['door_open_claimed_seconds']),
                     $row['door_open_status'],
                     $this->hms($row['door_open_seconds']),
+                    $this->hms($row['total_seconds']),
                     $row['keystrokes'],
                     $row['clicks'],
                     $row['screenshots'],
@@ -95,11 +97,7 @@ class ReportController extends Controller
         $rows = $data['selectedUser']
             ? collect([$data['summary']])
             : $data['team'];
-        $formula = $data['modes'][$data['mode']];
-        if ($data['includeAway']) {
-            $formula .= ' + outside office time';
-        }
-        $formula .= ' + accepted door-open time';
+        $formula = $this->formulaLabel($data['mode'], $data['includeAway']);
 
         $filename = 'monthly-time-report-'.$data['month']->format('Y-m').'.csv';
 
@@ -143,6 +141,8 @@ class ReportController extends Controller
      */
     private function reportData(Request $request): array
     {
+        [$mode, $includeAway] = $this->totalSettings($request);
+
         $date = $request->query('date')
             ? WorkSchedule::local($request->query('date'))->startOfDay()
             : WorkSchedule::now()->startOfDay();
@@ -150,11 +150,14 @@ class ReportController extends Controller
         $staff = User::query()->where('role', 'staff')->orderBy('name')->get();
         $selectedUser = $userId ? $staff->firstWhere('id', $userId) : null;
         $team = $selectedUser
-            ? collect([$this->reports->daily($selectedUser, $date)])
-            : $this->reports->teamDaily($date, true);
+            ? collect([$this->reports->daily($selectedUser, $date, $mode, $includeAway)])
+            : $this->reports->teamDaily($date, true, $mode, $includeAway);
 
         return [
             'date' => $date,
+            'mode' => $mode,
+            'modes' => $this->reports->totalModes(),
+            'includeAway' => $includeAway,
             'staff' => $staff,
             'selectedUser' => $selectedUser,
             'team' => $team,
@@ -168,26 +171,9 @@ class ReportController extends Controller
      */
     private function monthlyData(Request $request): array
     {
+        [$mode, $includeAway] = $this->totalSettings($request);
+
         $month = $this->reports->localMonth($request->query('month'));
-        $setting = OfficeSetting::current();
-        $requestedMode = $request->query('mode');
-        $mode = $this->reports->normaliseMode($requestedMode !== null ? (string) $requestedMode : $setting->total_time_mode);
-
-        if ($requestedMode !== null && $setting->total_time_mode !== $mode) {
-            $setting->total_time_mode = $mode;
-            $setting->save();
-        }
-
-        $requestedIncludeAway = $request->query('include_away');
-        $includeAway = $requestedIncludeAway !== null
-            ? $request->boolean('include_away')
-            : (bool) $setting->total_time_include_away;
-
-        if ($requestedIncludeAway !== null && (bool) $setting->total_time_include_away !== $includeAway) {
-            $setting->total_time_include_away = $includeAway;
-            $setting->save();
-        }
-
         $userId = $request->integer('user_id');
         $staff = User::query()->where('role', 'staff')->orderBy('name')->get();
         $selectedUser = $userId ? $staff->firstWhere('id', $userId) : null;
@@ -215,6 +201,49 @@ class ReportController extends Controller
             'doorOpenings' => $doorOpenings,
             'totals' => $this->reports->teamMonthlyTotals($team),
         ];
+    }
+
+    /**
+     * Resolve the shared total-time formula for both daily and monthly reports.
+     * The admin's choice is saved to office settings so staff reports follow it.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private function totalSettings(Request $request): array
+    {
+        $setting = OfficeSetting::current();
+        $requestedMode = $request->query('mode');
+        $mode = $this->reports->normaliseMode(
+            $requestedMode !== null ? (string) $requestedMode : $setting->total_time_mode
+        );
+
+        if ($requestedMode !== null && $setting->total_time_mode !== $mode) {
+            $setting->total_time_mode = $mode;
+            $setting->save();
+        }
+
+        $requestedIncludeAway = $request->query('include_away');
+        $includeAway = $requestedIncludeAway !== null
+            ? $request->boolean('include_away')
+            : (bool) $setting->total_time_include_away;
+
+        if ($requestedIncludeAway !== null && (bool) $setting->total_time_include_away !== $includeAway) {
+            $setting->total_time_include_away = $includeAway;
+            $setting->save();
+        }
+
+        return [$mode, $includeAway];
+    }
+
+    private function formulaLabel(string $mode, bool $includeAway): string
+    {
+        $formula = $this->reports->totalModes()[$mode] ?? $mode;
+
+        if ($includeAway) {
+            $formula .= ' + outside office time';
+        }
+
+        return $formula.' + accepted door-open time';
     }
 
     private function reviewDoorOpening(Request $request, DoorOpening $doorOpening, string $status): RedirectResponse

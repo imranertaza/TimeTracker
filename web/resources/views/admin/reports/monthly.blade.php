@@ -10,7 +10,7 @@
             <p class="page-description">Exact working, idle, outside-office, namaz, toilet and daily door-open time for every staff member. Choose the formula used to generate the monthly total, decide whether outside-office time is accepted, and review door-open claims.</p>
         </div>
         <div class="toolbar">
-            <a class="button button-secondary" href="{{ route('admin.reports.index', ['date' => $month->format('Y-m-d')]) }}">Daily report</a>
+            <a class="button button-secondary" href="{{ route('admin.reports.index', ['date' => $month->format('Y-m-d'), 'mode' => $mode, 'include_away' => $includeAway ? 1 : 0]) }}">Daily report</a>
             <a class="button button-secondary" href="{{ route('admin.reports.monthly.export', request()->query()) }}">Export CSV</a>
         </div>
     </div>

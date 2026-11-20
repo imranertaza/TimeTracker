@@ -67,8 +67,13 @@ class ReportService
     /**
      * @return array<string, mixed>
      */
-    public function daily(User $user, CarbonInterface|string|null $date = null): array
-    {
+    public function daily(
+        User $user,
+        CarbonInterface|string|null $date = null,
+        ?string $mode = 'active',
+        bool $includeAway = false,
+    ): array {
+        $mode = self::normaliseMode($mode);
         $localDate = $this->localDate($date);
         [$startUtc, $endUtc] = $this->dayBounds($localDate);
 
@@ -108,6 +113,7 @@ class ReportService
         $toiletSeconds = (int) $breaks->where('type', 'toilet')->sum('duration_seconds');
 
         $running = $sessions->first(fn (WorkSession $session) => $session->is_running);
+        $doorOpenSeconds = $doorOpening && $doorOpening->isAccepted() ? (int) $doorOpening->bonus_seconds : 0;
 
         return [
             'user' => $user,
@@ -129,8 +135,19 @@ class ReportService
             'away' => (bool) ($running?->away),
             'door_opening' => $doorOpening,
             'door_open_claimed_seconds' => $doorOpening ? (int) $doorOpening->bonus_seconds : 0,
-            'door_open_seconds' => $doorOpening && $doorOpening->isAccepted() ? (int) $doorOpening->bonus_seconds : 0,
+            'door_open_seconds' => $doorOpenSeconds,
             'door_open_status' => $doorOpening?->status ?? 'none',
+            'total_seconds' => self::combinedTotal(
+                $activeSeconds,
+                $idleSeconds,
+                $namaz['total'],
+                $mode,
+                $awaySeconds,
+                $includeAway,
+                $doorOpenSeconds,
+            ),
+            'mode' => $mode,
+            'include_away' => $includeAway,
             'last_seen_at' => $user->last_seen_at,
         ];
     }
@@ -138,8 +155,12 @@ class ReportService
     /**
      * @return Collection<int, array<string, mixed>>
      */
-    public function teamDaily(CarbonInterface|string|null $date = null, bool $includeInactive = false): Collection
-    {
+    public function teamDaily(
+        CarbonInterface|string|null $date = null,
+        bool $includeInactive = false,
+        ?string $mode = 'active',
+        bool $includeAway = false,
+    ): Collection {
         $date = $this->localDate($date);
 
         return User::query()
@@ -147,7 +168,7 @@ class ReportService
             ->when(! $includeInactive, fn ($query) => $query->where('is_active', true))
             ->orderBy('name')
             ->get()
-            ->map(fn (User $user) => $this->daily($user, $date));
+            ->map(fn (User $user) => $this->daily($user, $date, $mode, $includeAway));
     }
 
     /**
@@ -166,6 +187,7 @@ class ReportService
             'toilet_seconds' => (int) $team->sum('toilet_seconds'),
             'door_open_seconds' => (int) $team->sum('door_open_seconds'),
             'door_open_pending' => $team->filter(fn (array $row) => $row['door_open_status'] === DoorOpening::STATUS_PENDING)->count(),
+            'total_seconds' => (int) $team->sum('total_seconds'),
             'keystrokes' => (int) $team->sum('keystrokes'),
             'clicks' => (int) $team->sum('clicks'),
             'screenshots' => (int) $team->sum('screenshots'),

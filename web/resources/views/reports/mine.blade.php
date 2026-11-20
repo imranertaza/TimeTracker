@@ -41,12 +41,12 @@
         <div class="card-head">
             <div>
                 <h3 class="card-title">Daily report · {{ $date->format('l, d F Y') }}</h3>
-                <div class="card-subtitle">Calculated from every synced desktop minute</div>
+                <div class="card-subtitle">Calculated from every synced desktop minute · Total: {{ $modes[$mode] }}{{ $includeAway ? ' + outside office time' : '' }} + accepted door-open time</div>
             </div>
             <a class="button button-secondary button-sm" href="{{ route('dashboard', ['date' => $date->format('Y-m-d')]) }}">Open timesheet</a>
         </div>
         <div class="card-pad">
-            <div class="grid grid-7">
+            <div class="grid grid-8">
                 <div class="card stat-card tone-green">
                     <div class="stat-label">Exact working</div>
                     <div class="stat-value">{{ \App\Support\Format::duration($summary['active_seconds']) }}</div>
@@ -91,6 +91,11 @@
                     <div class="stat-label">Tracked</div>
                     <div class="stat-value">{{ \App\Support\Format::duration($summary['tracked_seconds']) }}</div>
                     <div class="stat-note">Exact working + idle + outside office</div>
+                </div>
+                <div class="card stat-card tone-blue">
+                    <div class="stat-label">Total working time</div>
+                    <div class="stat-value">{{ \App\Support\Format::duration($summary['total_seconds']) }}</div>
+                    <div class="stat-note">{{ $modes[$mode] }}{{ $includeAway ? ' + outside office' : '' }} + accepted door-open</div>
                 </div>
             </div>
         </div>
