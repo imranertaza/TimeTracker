@@ -10,6 +10,9 @@
             <p class="page-description">Active, idle, outside-office, namaz, toilet and daily door-open bonus totals calculated from every synced desktop minute. Choose the formula used to generate the daily total.</p>
         </div>
         <div class="toolbar">
+            @if(auth()->user()->hasPermission('manual_time.view_all'))
+                <a class="button button-secondary" href="{{ route('admin.manual-time.index', ['date' => $date->format('Y-m-d')]) }}">Manual time</a>
+            @endif
             <a class="button button-secondary" href="{{ route('admin.reports.monthly', ['month' => $date->format('Y-m'), 'mode' => $mode, 'include_away' => $includeAway ? 1 : 0]) }}">Monthly report</a>
             <a class="button button-secondary" href="{{ route('admin.reports.export', request()->query()) }}">Export CSV</a>
         </div>
@@ -54,7 +57,7 @@
         </div>
     </div>
 
-    <div class="grid grid-9 mb-3">
+    <div class="grid grid-5 mb-3">
         <div class="card stat-card tone-green">
             <div class="stat-label">Exact working</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['active_seconds']) }}</div>
@@ -85,6 +88,11 @@
             <div class="stat-value">{{ \App\Support\Format::duration($totals['door_open_seconds']) }}</div>
             <div class="stat-note">{{ $totals['door_open_pending'] }} claim(s) waiting for review</div>
         </div>
+        <div class="card stat-card tone-purple">
+            <div class="stat-label">Manual time</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($totals['manual_seconds']) }}</div>
+            <div class="stat-note">{{ $totals['manual_pending'] }} pending · {{ \App\Support\Format::duration($totals['manual_pending_seconds']) }} not yet counted</div>
+        </div>
         <div class="card stat-card tone-blue">
             <div class="stat-label">Generated total</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['total_seconds']) }}</div>
@@ -106,7 +114,7 @@
         <div class="card-head">
             <div>
                 <h3 class="card-title">{{ $selectedUser ? $selectedUser->name : 'All staff' }} · {{ $date->format('d M Y') }}</h3>
-                <div class="card-subtitle">{{ $team->count() }} row(s) · times shown in Dhaka time · Total formula: {{ $modes[$mode] }}{{ $includeAway ? ' + outside office time' : '' }} + accepted door-open time</div>
+                <div class="card-subtitle">{{ $team->count() }} row(s) · times shown in Dhaka time · Total formula: {{ $modes[$mode] }}{{ $includeAway ? ' + outside office time' : '' }} + accepted door-open time + approved manual time</div>
             </div>
         </div>
         <div class="table-wrap">
@@ -126,6 +134,7 @@
                     <th>Toilet</th>
                     <th>Door open</th>
                     <th>Door decision</th>
+                    <th>Manual time</th>
                     <th>Total ({{ $modes[$mode] }}{{ $includeAway ? ' + outside office' : '' }} + door open)</th>
                     <th>Keys / clicks</th>
                     <th>Shots</th>
@@ -177,6 +186,12 @@
                                 <span class="tiny muted">—</span>
                             @endif
                         </td>
+                        <td class="num">
+                            <span class="strong">{{ \App\Support\Format::duration($row['manual_seconds']) }}</span>
+                            @if($row['manual_pending_seconds'] > 0)
+                                <div class="tiny muted">{{ \App\Support\Format::duration($row['manual_pending_seconds']) }} pending</div>
+                            @endif
+                        </td>
                         <td class="num strong">{{ \App\Support\Format::duration($row['total_seconds']) }}</td>
                         <td class="num small">{{ number_format($row['keystrokes']) }} / {{ number_format($row['clicks']) }}</td>
                         <td class="num">{{ $row['screenshots'] }}</td>
@@ -185,7 +200,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="17"><div class="empty">No staff data for this date.</div></td></tr>
+                    <tr><td colspan="18"><div class="empty">No staff data for this date.</div></td></tr>
                 @endforelse
                 </tbody>
             </table>

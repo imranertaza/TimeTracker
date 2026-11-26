@@ -19,7 +19,7 @@ class StaffReportController extends Controller
     {
         $user = $request->user();
 
-        if (! $user->isStaff()) {
+        if ($user->isAdmin()) {
             return redirect()->route('admin.reports.index');
         }
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Role;
 use App\Models\User;
 use App\Support\WorkSchedule;
 use Illuminate\Http\RedirectResponse;
@@ -17,7 +18,7 @@ class StaffController extends Controller
         $search = trim((string) $request->query('search'));
 
         $staff = User::query()
-            ->where('role', 'staff')
+            ->where('role', '!=', 'admin')
             ->when($search !== '', function ($query) use ($search): void {
                 $query->where(function ($query) use ($search): void {
                     $query->where('name', 'like', "%{$search}%")
@@ -36,6 +37,7 @@ class StaffController extends Controller
         return view('admin.staff.form', [
             'staff' => new User(['role' => 'staff', 'is_active' => true]),
             'globalWindows' => WorkSchedule::globalWindows(),
+            'roles' => $this->roleOptions(),
         ]);
     }
 
@@ -46,6 +48,8 @@ class StaffController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
             'is_active' => ['nullable', 'boolean'],
+            'role' => ['nullable', 'string', Rule::in(Role::assignableSlugs())],
+            'manual_time_mode' => ['nullable', Rule::in(['follow', 'allow', 'block'])],
             'schedule_mode' => ['required', 'in:global,custom'],
             'windows' => ['nullable', 'array'],
             'inactivity_mode' => ['required', 'in:global,custom'],
@@ -62,12 +66,17 @@ class StaffController extends Controller
             ? WorkSchedule::parseWindowsInput($request->input('windows'), true)
             : null;
 
+        $role = $request->user()->isAdmin() && ! empty($data['role'])
+            ? $data['role']
+            : 'staff';
+
         User::query()->create([
             'name' => $data['name'],
             'email' => $data['email'],
             'password' => $data['password'],
-            'role' => 'staff',
+            'role' => $role,
             'is_active' => $request->boolean('is_active', true),
+            'manual_time_allowed' => $this->manualTimeAllowed($request),
             'timezone' => config('tracker.timezone', 'Asia/Dhaka'),
             'office_windows' => $windows,
             'idle_threshold_minutes' => $data['inactivity_mode'] === 'custom'
@@ -90,28 +99,31 @@ class StaffController extends Controller
                 : null,
         ]);
 
-        return redirect()->route('admin.staff.index')->with('success', 'Staff account created.');
+        return redirect()->route('admin.staff.index')->with('success', 'User account created.');
     }
 
     public function edit(User $staff): View
     {
-        abort_unless($staff->isStaff(), 404);
+        abort_if($staff->isAdmin(), 404);
 
         return view('admin.staff.form', [
             'staff' => $staff,
             'globalWindows' => WorkSchedule::globalWindows(),
+            'roles' => $this->roleOptions(),
         ]);
     }
 
     public function update(Request $request, User $staff): RedirectResponse
     {
-        abort_unless($staff->isStaff(), 404);
+        abort_if($staff->isAdmin(), 404);
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($staff->id)],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'is_active' => ['nullable', 'boolean'],
+            'role' => ['nullable', 'string', Rule::in(Role::assignableSlugs())],
+            'manual_time_mode' => ['nullable', Rule::in(['follow', 'allow', 'block'])],
             'schedule_mode' => ['required', 'in:global,custom'],
             'windows' => ['nullable', 'array'],
             'inactivity_mode' => ['required', 'in:global,custom'],
@@ -132,6 +144,7 @@ class StaffController extends Controller
             'name' => $data['name'],
             'email' => $data['email'],
             'is_active' => $request->boolean('is_active'),
+            'manual_time_allowed' => $this->manualTimeAllowed($request),
             'office_windows' => $windows,
             'idle_threshold_minutes' => $data['inactivity_mode'] === 'custom'
                 ? (int) $data['idle_threshold_minutes']
@@ -153,6 +166,12 @@ class StaffController extends Controller
                 : null,
         ]);
 
+        // Only an administrator can move a user to another role. Managers with
+        // staff.manage can still edit the account and its office rules.
+        if ($request->user()->isAdmin() && ! empty($data['role'])) {
+            $staff->role = $data['role'];
+        }
+
         if (! empty($data['password'])) {
             $staff->password = $data['password'];
             $staff->revokeApiToken();
@@ -164,6 +183,27 @@ class StaffController extends Controller
 
         $staff->save();
 
-        return redirect()->route('admin.staff.index')->with('success', 'Staff account updated.');
+        return redirect()->route('admin.staff.index')->with('success', 'User account updated.');
+    }
+
+    /**
+     * @return \Illuminate\Database\Eloquent\Collection<int, Role>
+     */
+    private function roleOptions()
+    {
+        return Role::query()
+            ->where('slug', '!=', 'admin')
+            ->orderByDesc('is_system')
+            ->orderBy('name')
+            ->get();
+    }
+
+    private function manualTimeAllowed(Request $request): ?bool
+    {
+        return match ((string) $request->input('manual_time_mode', 'follow')) {
+            'allow' => true,
+            'block' => false,
+            default => null,
+        };
     }
 }

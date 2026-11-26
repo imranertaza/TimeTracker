@@ -50,6 +50,34 @@
                     <label for="is_active" style="margin:0;font-weight:500">Account is active and allowed to sync</label>
                 </div>
 
+                <div class="form-row">
+                    @if(auth()->user()->isAdmin())
+                        <div class="field">
+                            <label for="role">Role</label>
+                            <select class="input" id="role" name="role">
+                                @foreach($roles as $role)
+                                    <option value="{{ $role->slug }}" @selected(old('role', $staff->role) === $role->slug)>{{ $role->name }} ({{ $role->slug }})</option>
+                                @endforeach
+                            </select>
+                            <p class="page-description" style="margin-top:6px">The role controls what this user can see and do. Change role permissions under Roles &amp; permissions.</p>
+                            @error('role')<div class="errors">{{ $message }}</div>@enderror
+                        </div>
+                    @endif
+                    <div class="field">
+                        <label for="manual_time_mode">Manual time entry</label>
+                        @php
+                            $manualMode = old('manual_time_mode', $staff->manual_time_allowed === true ? 'allow' : ($staff->manual_time_allowed === false ? 'block' : 'follow'));
+                        @endphp
+                        <select class="input" id="manual_time_mode" name="manual_time_mode">
+                            <option value="follow" @selected($manualMode === 'follow')>Follow the role permission</option>
+                            <option value="allow" @selected($manualMode === 'allow')>Always allow this user</option>
+                            <option value="block" @selected($manualMode === 'block')>Always block this user</option>
+                        </select>
+                        <p class="page-description" style="margin-top:6px">A per-user choice overrides the role's manual time permission.</p>
+                        @error('manual_time_mode')<div class="errors">{{ $message }}</div>@enderror
+                    </div>
+                </div>
+
                 @php
                     $globalSetting = \App\Models\OfficeSetting::current();
 

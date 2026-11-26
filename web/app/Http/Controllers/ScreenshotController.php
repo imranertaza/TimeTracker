@@ -13,7 +13,7 @@ class ScreenshotController extends Controller
     {
         $user = $request->user();
 
-        if (! $user->isAdmin() && $screenshot->user_id !== $user->id) {
+        if (! $user->hasPermission('screenshots.view_all') && $screenshot->user_id !== $user->id) {
             abort(403);
         }
 

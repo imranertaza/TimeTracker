@@ -50,11 +50,13 @@ Built for an office in **Dhaka, Bangladesh (Asia/Dhaka, UTC+6)**.
 - **Exact time reporting:** durations never lose their seconds and every session shows its start, end and elapsed wall clock time. A session from 08:20:40 to 08:25:00 therefore reads "Elapsed 4m 20s" and "Exact working 4m 18s" instead of a rounded "4m" that looked like a missing minute.
 - **Monthly reports:** exact working, idle, outside-office, namaz, toilet and door-open totals for every staff member, daily breakdown, door-open review list, and CSV export.
 - **Daily and monthly total-time formula:** the admin can generate either total as exact working only, exact + idle, exact + namaz, or exact + idle + namaz. The chosen formula is shared by both reports and is used on staff reports. Outside-office time is an extra add-on: the admin chooses **Accept and add it to the total** when generating either report, and the decision is saved as the default for staff reports. Accepted door-open bonus time is always added to both totals.
-- **Staff management:** create, edit, deactivate, reset password; set a custom office time, custom idle/stop timers and custom Asor/Johor/Maghrib/toilet break allowances per staff member, each with an explicit "use global" or "custom" choice; deactivation revokes the desktop API token. Only the admin can change these settings.
-- **Staff dashboard:** personal exact working/idle/outside-office/namaz/toilet/door-open totals, 7-day chart, session history, breaks and screenshots.
+- **Staff management:** create, edit, deactivate, reset password; set a custom office time, custom idle/stop timers and custom Asor/Johor/Maghrib/toilet break allowances per staff member, each with an explicit "use global" or "custom" choice; deactivation revokes the desktop API token. Visible to roles with `staff.view`, editable with `staff.manage`.
+- **Manual time entries:** staff can add several manual time blocks per day when an admin or manager allows it. Entries stay **pending** and are excluded from daily and monthly totals until approved. Owners can edit pending entries; approved entries are locked until an admin or manager unapproves them. Managers and admins can create, edit, approve, unapprove or reject entries for any staff member. Every manual entry stays separate from tracked time and is shown in reports and CSV exports.
+- **Roles and permissions:** admins can create custom roles and grant module-level permissions (dashboard, own reports, all-staff reports and exports, session/screenshot access, manual time, staff management, settings and role management) to managers and custom roles. The administrator role always keeps every permission and cannot be limited. Role membership also decides whether a user appears in time reports and uses the desktop tracker.
+- **Staff dashboard:** personal exact working/idle/outside-office/namaz/toilet/door-open/manual totals, 7-day chart, session history, breaks and screenshots.
 - **Staff reports:** each staff member can view their own daily and monthly exact working, idle, outside-office, namaz, toilet, door-open and total time, including whether the admin accepted away time and door-open claims.
 - **Session detail page:** minute-by-minute activity and all screenshots.
-- All screenshots are private and served only to the owner or an admin.
+- All screenshots are private and served only to the owner or a role with screenshot access.
 - API tokens are stored as SHA-256 hashes, not plain text.
 
 ---
@@ -74,6 +76,7 @@ This starts the local Laravel server at `http://127.0.0.1:8000` and opens the Py
 | Role | Email | Password |
 |---|---|---|
 | Admin | `admin@officetracker.test` | `Admin@12345` |
+| Manager | `manager@officetracker.test` | `Manager@12345` |
 | Staff | `staff@officetracker.test` | `Staff@12345` |
 | Staff 2 | `staff2@officetracker.test` | `Staff@12345` |
 
@@ -216,6 +219,54 @@ total = formula above + outside-office time (if accepted) + accepted door-open t
 
 Pending and rejected claims are shown in the reports but never increase the total.
 
+### Manual time
+
+Tracked time is not always enough. Staff can add manual time blocks for meetings,
+client visits, power cuts or recovered tracker time. Several entries are allowed on
+the same day.
+
+A staff member can add manual time only when:
+
+- their role has the `manual_time.add` permission, or
+- an admin or manager with `manual_time.permit` explicitly allows that user.
+
+A per-user block overrides a role permission, so the same control can also stop an
+individual from adding entries. New entries start as **pending** and do **not** count
+toward any total. The owner can edit or delete a pending entry. Once approved, the
+entry becomes read-only until an admin or manager unapproves it, which matches the
+"editable until approved" rule.
+
+Only approved manual time is added to totals:
+
+```
+total = formula above + outside-office time (if accepted) + accepted door-open time
+        + approved manual time
+```
+
+Pending and rejected entries are still listed in reports and CSV exports so the review
+state is visible, but they never increase a total.
+
+### Roles and permissions
+
+`users.role` stores a role slug, and each role has its own permission list. Admins can
+create custom roles and grant or remove permissions from the **Roles** screen.
+Permissions cover the dashboard, own reports, all-staff daily/monthly reports and
+exports, door-open review, session and screenshot access, manual time, staff
+management, office settings and role management.
+
+The seeded roles behave as follows:
+
+- **Administrator** — always has every permission and cannot be limited or deleted.
+- **Manager** — can view reports, review door-open claims, view sessions and
+  screenshots, manage manual time and add manual time for staff, but cannot change
+  office settings, manage roles or create/edit staff unless those permissions are
+  granted.
+- **Staff** — can use the dashboard and view their own reports. Staff need
+  `manual_time.add` or a per-user allow before they can add manual time.
+
+Roles also decide who is tracked: members of a tracked role appear in time reports and
+can use the desktop tracker.
+
 ---
 
 ## 5. Screenshot behaviour
@@ -230,7 +281,7 @@ Pending and rejected claims are shown in the reports but never increase the tota
   ```
   web/storage/app/screenshots/{user_id}/{date}/{session_uuid}/
   ```
-- Only the staff member and admins can open them through the web panel.
+- Only the staff member and roles with screenshot access can open them through the web panel.
 
 **Important:** screenshot monitoring may capture personal or confidential information. Inform staff, obtain consent where required, and publish a clear workplace monitoring policy before enabling it.
 
@@ -329,7 +380,7 @@ python -c "import config, database, engine, api_client, sync_service, ui, autost
 
 ## 10. Security and production checklist
 
-- Change the seeded admin/staff passwords.
+- Change the seeded admin, manager and staff passwords.
 - Use HTTPS for the Laravel server.
 - Set `APP_DEBUG=false` and `APP_ENV=production`.
 - Keep `web/storage/app/screenshots` outside public web access (it already is).

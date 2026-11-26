@@ -18,6 +18,7 @@
             <input class="input input-sm" type="date" name="date" value="{{ $summary['date']->format('Y-m-d') }}">
             <button class="button button-secondary button-sm" type="submit">View day</button>
             <a class="button button-secondary button-sm" href="{{ route('reports.mine', ['date' => $summary['date']->format('Y-m-d'), 'month' => $summary['date']->format('Y-m')]) }}">My reports</a>
+            <a class="button button-secondary button-sm" href="{{ route('manual-time.index') }}">Manual time</a>
         </form>
     </div>
 
@@ -61,13 +62,17 @@
                 <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['door_open_claimed_seconds'], true) }}</div>
             </div>
             <div>
+                <div class="hero-stat-label">Manual</div>
+                <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['manual_seconds'], true) }}</div>
+            </div>
+            <div>
                 <div class="hero-stat-label">Tracked</div>
                 <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['tracked_seconds'], true) }}</div>
             </div>
         </div>
     </section>
 
-    <div class="grid grid-8 mb-3">
+    <div class="grid grid-9 mb-3">
         <div class="card stat-card tone-blue">
             <div class="stat-label">Outside office</div>
             <div class="stat-value">{{ \App\Support\Format::duration($summary['away_seconds']) }}</div>
@@ -115,6 +120,17 @@
                     Rejected by admin
                 @else
                     Not claimed today
+                @endif
+            </div>
+        </div>
+        <div class="card stat-card tone-purple">
+            <div class="stat-label">Manual time</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($summary['manual_seconds']) }}</div>
+            <div class="stat-note">
+                @if($summary['manual_pending_seconds'] > 0)
+                    {{ \App\Support\Format::duration($summary['manual_pending_seconds']) }} waiting for approval
+                @else
+                    Approved manual time
                 @endif
             </div>
         </div>

@@ -29,6 +29,7 @@
                 <tr>
                     <th>Name</th>
                     <th>Email</th>
+                    <th>Role</th>
                     <th>Office time</th>
                     <th>Status</th>
                     <th>Last heartbeat</th>
@@ -46,6 +47,14 @@
                             </div>
                         </td>
                         <td>{{ $member->email }}</td>
+                        <td>
+                            <span class="badge {{ $member->isManager() ? 'badge-blue' : 'badge-muted' }}">{{ $member->role }}</span>
+                            @if($member->manual_time_allowed === true)
+                                <div class="tiny muted">Manual time allowed</div>
+                            @elseif($member->manual_time_allowed === false)
+                                <div class="tiny muted">Manual time blocked</div>
+                            @endif
+                        </td>
                         <td class="small">
                             <div class="strong">{{ \App\Support\WorkSchedule::describeWindows($member) }}</div>
                             <span class="badge {{ $member->office_windows ? 'badge-warning' : 'badge-muted' }}">{{ $member->office_windows ? 'Custom hours' : 'Global hours' }}</span>
@@ -66,7 +75,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="7"><div class="empty">No staff found.</div></td></tr>
+                    <tr><td colspan="8"><div class="empty">No users found.</div></td></tr>
                 @endforelse
                 </tbody>
             </table>

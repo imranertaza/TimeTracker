@@ -10,6 +10,9 @@
             <p class="page-description">Exact working, idle, outside-office, namaz, toilet and daily door-open time for every staff member. Choose the formula used to generate the monthly total, decide whether outside-office time is accepted, and review door-open claims.</p>
         </div>
         <div class="toolbar">
+            @if(auth()->user()->hasPermission('manual_time.view_all'))
+                <a class="button button-secondary" href="{{ route('admin.manual-time.index') }}">Manual time</a>
+            @endif
             <a class="button button-secondary" href="{{ route('admin.reports.index', ['date' => $month->format('Y-m-d'), 'mode' => $mode, 'include_away' => $includeAway ? 1 : 0]) }}">Daily report</a>
             <a class="button button-secondary" href="{{ route('admin.reports.monthly.export', request()->query()) }}">Export CSV</a>
         </div>
@@ -54,7 +57,7 @@
         </div>
     </div>
 
-    <div class="grid grid-8 mb-3">
+    <div class="grid grid-9 mb-3">
         <div class="card stat-card tone-green">
             <div class="stat-label">Exact working</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['active_seconds']) }}</div>
@@ -85,6 +88,11 @@
             <div class="stat-value">{{ \App\Support\Format::duration($totals['door_open_seconds']) }}</div>
             <div class="stat-note">{{ \App\Support\Format::duration($totals['door_open_pending_seconds']) }} pending review</div>
         </div>
+        <div class="card stat-card tone-purple">
+            <div class="stat-label">Manual time</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($totals['manual_seconds']) }}</div>
+            <div class="stat-note">{{ $totals['manual_pending'] }} pending · {{ \App\Support\Format::duration($totals['manual_pending_seconds']) }} not yet counted</div>
+        </div>
         <div class="card stat-card tone-blue">
             <div class="stat-label">Generated total</div>
             <div class="stat-value">{{ \App\Support\Format::duration($totals['total_seconds']) }}</div>
@@ -101,7 +109,7 @@
         <div class="card-head">
             <div>
                 <h3 class="card-title">{{ $selectedUser ? $selectedUser->name : 'All staff' }} · {{ $month->format('F Y') }}</h3>
-                <div class="card-subtitle">Total formula: {{ $modes[$mode] }}{{ $includeAway ? ' + outside office time' : '' }} + accepted door-open time</div>
+                <div class="card-subtitle">Total formula: {{ $modes[$mode] }}{{ $includeAway ? ' + outside office time' : '' }} + accepted door-open time + approved manual time</div>
             </div>
         </div>
         <div class="table-wrap">
@@ -118,6 +126,7 @@
                     <th>Namaz total</th>
                     <th>Toilet</th>
                     <th>Door open</th>
+                    <th>Manual time</th>
                     <th>Total ({{ $modes[$mode] }}{{ $includeAway ? ' + outside office' : '' }} + door open)</th>
                     <th>Keys / clicks</th>
                     <th>Shots</th>
@@ -149,6 +158,14 @@
                                 <div class="tiny muted">{{ \App\Support\Format::duration($row['door_open_rejected_seconds']) }} rejected</div>
                             @endif
                         </td>
+                        <td class="num">
+                            <span class="strong">{{ \App\Support\Format::duration($row['manual_seconds']) }}</span>
+                            @if($row['manual_pending_seconds'] > 0)
+                                <div class="tiny muted">{{ \App\Support\Format::duration($row['manual_pending_seconds']) }} pending</div>
+                            @elseif($row['manual_rejected_seconds'] > 0)
+                                <div class="tiny muted">{{ \App\Support\Format::duration($row['manual_rejected_seconds']) }} rejected</div>
+                            @endif
+                        </td>
                         <td class="num strong">{{ \App\Support\Format::duration($row['total_seconds']) }}</td>
                         <td class="num small">{{ number_format($row['keystrokes']) }} / {{ number_format($row['clicks']) }}</td>
                         <td class="num">{{ $row['screenshots'] }}</td>
@@ -157,7 +174,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="14"><div class="empty">No staff accounts yet.</div></td></tr>
+                    <tr><td colspan="15"><div class="empty">No staff accounts yet.</div></td></tr>
                 @endforelse
                 </tbody>
             </table>
@@ -174,7 +191,7 @@
             </div>
             <div class="table-wrap">
                 <table>
-                    <thead><tr><th>Date</th><th>Exact working</th><th>Idle</th><th>Outside office</th><th>Namaz</th><th>Toilet</th><th>Door open</th><th>Total</th></tr></thead>
+                    <thead><tr><th>Date</th><th>Exact working</th><th>Idle</th><th>Outside office</th><th>Namaz</th><th>Toilet</th><th>Door open</th><th>Manual</th><th>Total</th></tr></thead>
                     <tbody>
                     @foreach($summary['days'] as $day)
                         <tr>
@@ -190,6 +207,12 @@
                                 @else
                                     <span class="badge {{ $day['door_open_status'] === 'accepted' ? 'badge-success' : ($day['door_open_status'] === 'rejected' ? 'badge-danger' : 'badge-warning') }}">{{ ucfirst($day['door_open_status']) }}</span>
                                     <div class="tiny muted">{{ \App\Support\Format::duration($day['door_open_seconds']) }} accepted</div>
+                                @endif
+                            </td>
+                            <td class="num">
+                                <span class="strong">{{ \App\Support\Format::duration($day['manual_seconds']) }}</span>
+                                @if($day['manual_pending_seconds'] > 0)
+                                    <div class="tiny muted">{{ \App\Support\Format::duration($day['manual_pending_seconds']) }} pending</div>
                                 @endif
                             </td>
                             <td class="num strong">{{ \App\Support\Format::duration($day['total_seconds']) }}</td>

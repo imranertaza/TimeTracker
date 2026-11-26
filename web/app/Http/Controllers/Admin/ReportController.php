@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\DoorOpening;
 use App\Models\OfficeSetting;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\ReportService;
 use App\Support\WorkSchedule;
@@ -59,7 +60,7 @@ class ReportController extends Controller
             fputcsv($out, [
                 'Staff', 'Email', 'Date', 'Exact working', 'Idle', 'Outside office', 'Tracked', 'Asor Namaz', 'Johor Namaz',
                 'Maghrib Namaz', 'Total Namaz', 'Toilet Break', 'Door-open claimed', 'Door-open status', 'Door-open accepted',
-                'Total ('.$formula.')', 'Keystrokes', 'Clicks', 'Screenshots', 'Status',
+                'Manual approved', 'Manual pending', 'Total ('.$formula.')', 'Keystrokes', 'Clicks', 'Screenshots', 'Status',
             ]);
 
             foreach ($rows as $row) {
@@ -79,6 +80,8 @@ class ReportController extends Controller
                     $this->hms($row['door_open_claimed_seconds']),
                     $row['door_open_status'],
                     $this->hms($row['door_open_seconds']),
+                    $this->hms($row['manual_seconds']),
+                    $this->hms($row['manual_pending_seconds']),
                     $this->hms($row['total_seconds']),
                     $row['keystrokes'],
                     $row['clicks'],
@@ -107,7 +110,7 @@ class ReportController extends Controller
             fputcsv($out, [
                 'Staff', 'Email', 'Month', 'Exact working', 'Idle', 'Outside office', 'Asor Namaz', 'Johor Namaz',
                 'Maghrib Namaz', 'Total Namaz', 'Toilet Break', 'Door-open accepted', 'Door-open pending',
-                'Total ('.$formula.')', 'Keystrokes', 'Clicks', 'Screenshots',
+                'Manual approved', 'Manual pending', 'Total ('.$formula.')', 'Keystrokes', 'Clicks', 'Screenshots',
             ]);
 
             foreach ($rows as $row) {
@@ -125,6 +128,8 @@ class ReportController extends Controller
                     $this->hms($row['toilet_seconds']),
                     $this->hms($row['door_open_seconds']),
                     $this->hms($row['door_open_pending_seconds']),
+                    $this->hms($row['manual_seconds']),
+                    $this->hms($row['manual_pending_seconds']),
                     $this->hms($row['total_seconds']),
                     $row['keystrokes'],
                     $row['clicks'],
@@ -147,7 +152,7 @@ class ReportController extends Controller
             ? WorkSchedule::local($request->query('date'))->startOfDay()
             : WorkSchedule::now()->startOfDay();
         $userId = $request->integer('user_id');
-        $staff = User::query()->where('role', 'staff')->orderBy('name')->get();
+        $staff = User::query()->whereIn('role', Role::trackedSlugs())->orderBy('name')->get();
         $selectedUser = $userId ? $staff->firstWhere('id', $userId) : null;
         $team = $selectedUser
             ? collect([$this->reports->daily($selectedUser, $date, $mode, $includeAway)])
@@ -175,7 +180,7 @@ class ReportController extends Controller
 
         $month = $this->reports->localMonth($request->query('month'));
         $userId = $request->integer('user_id');
-        $staff = User::query()->where('role', 'staff')->orderBy('name')->get();
+        $staff = User::query()->whereIn('role', Role::trackedSlugs())->orderBy('name')->get();
         $selectedUser = $userId ? $staff->firstWhere('id', $userId) : null;
         $team = $selectedUser
             ? collect([$this->reports->monthly($selectedUser, $month, $mode, $includeAway)])

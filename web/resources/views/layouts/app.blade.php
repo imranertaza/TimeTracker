@@ -31,28 +31,51 @@
             <span class="nav-icon">◫</span><span class="nav-text">Dashboard</span>
         </a>
 
-        @if($user->isAdmin())
-            <div class="nav-label">Administration</div>
-            <a class="nav-link {{ request()->routeIs('admin.reports.index') ? 'active' : '' }}" href="{{ route('admin.reports.index') }}">
-                <span class="nav-icon">▤</span><span class="nav-text">Daily reports</span>
-            </a>
-            <a class="nav-link {{ request()->routeIs('admin.reports.monthly') ? 'active' : '' }}" href="{{ route('admin.reports.monthly') }}">
-                <span class="nav-icon">▦</span><span class="nav-text">Monthly reports</span>
-            </a>
-            <a class="nav-link {{ request()->routeIs('admin.staff.*') ? 'active' : '' }}" href="{{ route('admin.staff.index') }}">
-                <span class="nav-icon">♟</span><span class="nav-text">Staff accounts</span>
-            </a>
-            <a class="nav-link {{ request()->routeIs('admin.settings.*') ? 'active' : '' }}" href="{{ route('admin.settings.edit') }}">
-                <span class="nav-icon">⚙</span><span class="nav-text">Office settings</span>
-            </a>
-        @else
+        @if($user->hasPermission('reports.mine.view'))
             <div class="nav-label">My work</div>
-            <a class="nav-link {{ request()->routeIs('dashboard') ? 'active' : '' }}" href="{{ route('dashboard') }}">
-                <span class="nav-icon">◷</span><span class="nav-text">My timesheet</span>
-            </a>
             <a class="nav-link {{ request()->routeIs('reports.mine') ? 'active' : '' }}" href="{{ route('reports.mine') }}">
                 <span class="nav-icon">▦</span><span class="nav-text">My reports</span>
             </a>
+        @endif
+
+        @if(! $user->isAdmin())
+            <a class="nav-link {{ request()->routeIs('manual-time.*') ? 'active' : '' }}" href="{{ route('manual-time.index') }}">
+                <span class="nav-icon">✎</span><span class="nav-text">My manual time</span>
+            </a>
+        @endif
+
+        @if($user->hasAnyPermission(['reports.daily.view', 'reports.monthly.view', 'manual_time.view_all', 'staff.view', 'settings.manage', 'roles.manage']))
+            <div class="nav-label">Administration</div>
+            @if($user->hasPermission('reports.daily.view'))
+                <a class="nav-link {{ request()->routeIs('admin.reports.index') ? 'active' : '' }}" href="{{ route('admin.reports.index') }}">
+                    <span class="nav-icon">▤</span><span class="nav-text">Daily reports</span>
+                </a>
+            @endif
+            @if($user->hasPermission('reports.monthly.view'))
+                <a class="nav-link {{ request()->routeIs('admin.reports.monthly') ? 'active' : '' }}" href="{{ route('admin.reports.monthly') }}">
+                    <span class="nav-icon">▦</span><span class="nav-text">Monthly reports</span>
+                </a>
+            @endif
+            @if($user->hasPermission('manual_time.view_all'))
+                <a class="nav-link {{ request()->routeIs('admin.manual-time.*') ? 'active' : '' }}" href="{{ route('admin.manual-time.index') }}">
+                    <span class="nav-icon">✎</span><span class="nav-text">Manual time</span>
+                </a>
+            @endif
+            @if($user->hasPermission('staff.view'))
+                <a class="nav-link {{ request()->routeIs('admin.staff.*') ? 'active' : '' }}" href="{{ route('admin.staff.index') }}">
+                    <span class="nav-icon">♟</span><span class="nav-text">Staff accounts</span>
+                </a>
+            @endif
+            @if($user->hasPermission('settings.manage'))
+                <a class="nav-link {{ request()->routeIs('admin.settings.*') ? 'active' : '' }}" href="{{ route('admin.settings.edit') }}">
+                    <span class="nav-icon">⚙</span><span class="nav-text">Office settings</span>
+                </a>
+            @endif
+            @if($user->hasPermission('roles.manage'))
+                <a class="nav-link {{ request()->routeIs('admin.roles.*') ? 'active' : '' }}" href="{{ route('admin.roles.index') }}">
+                    <span class="nav-icon">◇</span><span class="nav-text">Roles &amp; permissions</span>
+                </a>
+            @endif
         @endif
 
         <div class="nav-label">Office rules</div>
