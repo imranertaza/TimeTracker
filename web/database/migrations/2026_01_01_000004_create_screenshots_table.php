@@ -13,7 +13,7 @@ return new class extends Migration
             $table->foreignId('work_session_id')->constrained()->cascadeOnDelete();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
             $table->string('path');
-            $table->timestamp('taken_at');
+            $table->dateTime('taken_at');
             $table->unsignedBigInteger('file_size')->default(0);
             $table->timestamps();
 

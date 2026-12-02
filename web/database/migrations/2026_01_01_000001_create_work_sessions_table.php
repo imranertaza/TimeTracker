@@ -12,8 +12,8 @@ return new class extends Migration
             $table->id();
             $table->uuid('uuid')->unique();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
-            $table->timestamp('started_at');
-            $table->timestamp('ended_at')->nullable();
+            $table->dateTime('started_at');
+            $table->dateTime('ended_at')->nullable();
             $table->string('status')->default('running');
             $table->unsignedInteger('active_seconds')->default(0);
             $table->unsignedInteger('idle_seconds')->default(0);

@@ -12,7 +12,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('work_session_id')->constrained()->cascadeOnDelete();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
-            $table->timestamp('minute_start');
+            $table->dateTime('minute_start');
             $table->unsignedInteger('keystrokes')->default(0);
             $table->unsignedInteger('clicks')->default(0);
             $table->unsignedInteger('active_seconds')->default(0);

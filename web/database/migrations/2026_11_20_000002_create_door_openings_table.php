@@ -16,9 +16,9 @@ return new class extends Migration
             $table->date('claimed_on')->unique();
             $table->unsignedInteger('bonus_seconds')->default(300);
             $table->string('status', 20)->default('pending');
-            $table->timestamp('claimed_at');
+            $table->dateTime('claimed_at');
             $table->foreignId('reviewed_by')->nullable()->constrained('users')->nullOnDelete();
-            $table->timestamp('reviewed_at')->nullable();
+            $table->dateTime('reviewed_at')->nullable();
             $table->timestamps();
 
             $table->index(['user_id', 'claimed_on']);
