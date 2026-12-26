@@ -53,10 +53,13 @@ Response `200`:
       {"start": "14:15", "end": "18:30", "start_minutes": 855, "end_minutes": 1110}
     ],
     "idle_threshold_minutes": 5,
+    "stop_after_minutes": 0,
     "screenshot_interval_minutes": 10,
     "breaks": {
       "asor": {"label": "Asor Namaz", "minutes": 20},
-      "maghrib": {"label": "Maghrib Namaz", "minutes": 15}
+      "johor": {"label": "Johor Namaz", "minutes": 20},
+      "maghrib": {"label": "Maghrib Namaz", "minutes": 15},
+      "toilet": {"label": "Toilet Break", "minutes": 15}
     },
     "status": {
       "is_open": true,
@@ -73,8 +76,27 @@ Logging in invalidates the previous desktop token for that user.
 
 The `schedule` object is per user. If an admin has set a custom office time for
 this staff member, `schedule.windows` contains those custom windows. Otherwise
-it contains the global office windows. Break allowances, idle threshold and
-screenshot interval come from the global office settings.
+it contains the global office windows. The screenshot interval comes from the
+global office settings.
+
+`idle_threshold_minutes` and `stop_after_minutes` are two independent timers
+measured from the last keyboard or mouse input.
+
+- `idle_threshold_minutes`: after this many minutes without input, time is
+  recorded as idle. `0` disables idle time.
+- `stop_after_minutes`: after this many minutes without input, the session is
+  stopped automatically. `0` disables the automatic stop.
+
+The stop timer always has priority. When both are enabled and the idle timer is
+shorter, the time between them is idle and the session stops at the stop timer.
+When the stop timer is equal to or shorter than the idle timer, the session
+stops without recording any idle time.
+
+The inactivity timers and every break allowance are global unless that staff
+member has a per-staff override. A `null` per-staff value inherits the global
+setting, `0` disables an inactivity timer for the staff member, and a positive
+number overrides it. Overridden values appear in the same `schedule` fields for
+that staff member's token.
 
 ---
 
@@ -107,7 +129,70 @@ Revokes the current token.
 
 ---
 
-## 4. Start a session
+## 4. Live settings (global + custom staff schedule)
+
+```http
+GET /settings
+GET /settings?since={version}
+```
+
+The desktop app calls this endpoint every couple of seconds with the version it
+already knows. The server answers with a small payload and only sends the full
+schedule when the version changed, so an admin change in the panel reaches
+every running tracker within seconds.
+
+Response when nothing changed:
+
+```json
+{
+  "version": "6f1c0d5a2b9e4c7f8a1d3e5b7c9d0f21",
+  "changed": false,
+  "server_time": "2026-11-09T16:00:00+06:00"
+}
+```
+
+Response when the admin changed the global office settings or this staff
+member's custom office time:
+
+```json
+{
+  "version": "a91f7c2e4b8d6f0a3c5e7b9d1f3a5c7e",
+  "changed": true,
+  "schedule": {
+    "timezone": "Asia/Dhaka",
+    "windows": [
+      {"start": "01:00", "end": "06:58", "start_minutes": 60, "end_minutes": 418},
+      {"start": "14:15", "end": "18:30", "start_minutes": 855, "end_minutes": 1110}
+    ],
+    "idle_threshold_minutes": 5,
+    "stop_after_minutes": 0,
+    "screenshot_interval_minutes": 10,
+    "breaks": {
+      "asor": {"label": "Asor Namaz", "minutes": 20},
+      "johor": {"label": "Johor Namaz", "minutes": 20},
+      "maghrib": {"label": "Maghrib Namaz", "minutes": 15},
+      "toilet": {"label": "Toilet Break", "minutes": 15}
+    },
+    "status": {
+      "is_open": true,
+      "window": {"start": "01:00", "end": "06:58"},
+      "starts_at": "2026-11-09 01:00",
+      "ends_at": "2026-11-09 06:58",
+      "next_start": null
+    }
+  },
+  "server_time": "2026-11-09T16:00:00+06:00"
+}
+```
+
+The `version` is a fingerprint of the global office settings **and** the
+staff member's own overrides (custom office schedule, idle/stop timers and break
+allowances). A global change produces a new version for every user; a per-staff
+change only produces a new version for that staff member.
+
+---
+
+## 5. Start a session
 
 ```http
 POST /sessions/start
@@ -137,8 +222,10 @@ Response `201`:
     "started_at": "2026-11-09T04:00:00+00:00",
     "ended_at": null,
     "status": "running",
+    "away": false,
     "active_seconds": 0,
     "idle_seconds": 0,
+    "away_seconds": 0,
     "break_seconds": 0
   },
   "schedule": {...}
@@ -147,7 +234,7 @@ Response `201`:
 
 ---
 
-## 5. Sync minute activity and breaks
+## 6. Sync minute activity and breaks
 
 ```http
 POST /sessions/{uuid}/sync
@@ -157,6 +244,7 @@ Content-Type: application/json
 ```json
 {
   "status": "running",
+  "away": true,
   "activity": [
     {
       "minute_start": "2026-11-09T04:00:00Z",
@@ -164,6 +252,7 @@ Content-Type: application/json
       "clicks": 7,
       "active_seconds": 60,
       "idle_seconds": 0,
+      "away_seconds": 0,
       "is_idle": false
     },
     {
@@ -172,6 +261,7 @@ Content-Type: application/json
       "clicks": 0,
       "active_seconds": 0,
       "idle_seconds": 60,
+      "away_seconds": 0,
       "is_idle": true
     }
   ],
@@ -191,8 +281,13 @@ Content-Type: application/json
 Notes:
 
 - Activity rows are idempotent per `(session, minute_start)`.
-- `active_seconds` and `idle_seconds` are capped at 60.
-- Break duration is capped at the configured allowance (Asor 1200 seconds, Maghrib 900 seconds).
+- `active_seconds`, `idle_seconds` and `away_seconds` are capped at 60. The three
+  categories are mutually exclusive; `away_seconds` is used while the staff
+  member has enabled **Working away from PC**.
+- `away` is the live away state of the session. The server clears it on stop and
+  when a break starts.
+- Break `type` is `asor`, `johor`, `maghrib` or `toilet`.
+- Break duration is capped at the configured allowance (Asor 1200 seconds, Johor 1200 seconds, Maghrib 900 seconds, toilet 900 seconds by default, or the staff member's override).
 - The server recalculates session totals from all activity and break rows.
 
 Response:
@@ -203,8 +298,10 @@ Response:
   "session": {
     "uuid": "...",
     "status": "running",
+    "away": true,
     "active_seconds": 60,
     "idle_seconds": 60,
+    "away_seconds": 0,
     "break_seconds": 1200
   },
   "server_time": "2026-11-09T16:30:00+06:00"
@@ -213,7 +310,7 @@ Response:
 
 ---
 
-## 6. Stop a session
+## 7. Stop a session
 
 ```http
 POST /sessions/{uuid}/stop
@@ -230,7 +327,7 @@ Any open break is closed and capped at its allowance.
 
 ---
 
-## 7. Current open session
+## 8. Current open session
 
 ```http
 GET /sessions/current
@@ -240,7 +337,7 @@ Returns the current `running` or `paused` session, or `null`.
 
 ---
 
-## 8. Namaz breaks
+## 9. Namaz breaks
 
 ### Start
 
@@ -258,7 +355,7 @@ Content-Type: application/json
 }
 ```
 
-`type` is `asor` or `maghrib`. The session status becomes `paused`.
+`type` is `asor`, `johor`, `maghrib` or `toilet`. The session status becomes `paused`.
 
 ### End
 
@@ -273,11 +370,13 @@ Content-Type: application/json
 }
 ```
 
-The actual duration is capped at the configured allowance.
+The actual duration is capped at the configured allowance. If the break is ended
+after its allowance has already run out, the work session is stopped instead of
+resuming tracking.
 
 ---
 
-## 9. Upload a screenshot
+## 10. Upload a screenshot
 
 ```http
 POST /screenshots
@@ -309,7 +408,7 @@ The screenshot URL requires an authenticated web session; staff can only see the
 
 ---
 
-## 10. Error format
+## 11. Error format
 
 Validation errors return `422`:
 

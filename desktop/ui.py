@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import socket
 import threading
 import tkinter as tk
@@ -31,6 +32,7 @@ from config import (
 )
 from database import Database
 from engine import TrackingEngine
+from settings_watcher import SettingsWatcher
 from sync_service import SyncService
 
 import config
@@ -74,8 +76,9 @@ class TrackerApp:
         load_saved_schedule(self.db)
         self.engine = TrackingEngine(self.db)
         self.engine.start_listeners()
-        self.sync = SyncService(self.db)
+        self.sync = SyncService(self.db, on_schedule_change=self._on_settings_changed)
         self.sync.start()
+        self.settings = SettingsWatcher(self.db, on_change=self._on_settings_changed)
 
         self.api_url = self.db.get_setting("api_url", DEFAULT_API_URL) or DEFAULT_API_URL
         self.token = self.db.get_setting("api_token")
@@ -85,12 +88,25 @@ class TrackerApp:
         except json.JSONDecodeError:
             self.user = None
 
+        cached_door = self.db.get_setting("door_opening_json")
+        try:
+            self.door_opening = json.loads(cached_door) if cached_door else None
+        except json.JSONDecodeError:
+            self.door_opening = None
+        # A cached claim from a previous day must not block today's button.
+        if self.door_opening and self.door_opening.get("date") != dhaka_now().date().isoformat():
+            self.door_opening = None
+
         self.view = "login"
         self._tick_job: str | None = None
         self._last_activity_refresh = 0.0
         self._last_log_text = ""
         self._login_busy = False
         self._session_display_uuid: str | None = None
+        self._pending_settings: queue.Queue = queue.Queue()
+        self.settings_applied_at: datetime | None = None
+        self._door_busy = False
+        self._last_door_refresh = 0.0
 
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build_login()
@@ -180,9 +196,10 @@ class TrackerApp:
         features = [
             f"{schedule_windows_label()} office windows",
             "Keyboard and mouse activity, counted privately",
-            f"Idle time starts after {config.IDLE_THRESHOLD_SECONDS // 60} minutes without input",
+            "Away mode for work away from this PC",
+            self._inactivity_rule_text(),
             f"Random screenshots every {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes",
-            f"{break_summary()} namaz breaks",
+            f"{break_summary()} break allowances",
             "Automatic API sync with the Laravel admin panel",
         ]
         for feature in features:
@@ -248,7 +265,13 @@ class TrackerApp:
 
         self.login_password.bind("<Return>", lambda _e: self._do_login())
         self.login_email.focus_set()
-        self.root.after(50, lambda: self.login_password.focus_set())
+        self.root.after(50, self._focus_login_password)
+
+    def _focus_login_password(self) -> None:
+        try:
+            self.login_password.focus_set()
+        except tk.TclError:
+            pass
 
     def _set_login_busy(self, busy: bool, text: str = "Signing in…") -> None:
         self._login_busy = busy
@@ -290,8 +313,12 @@ class TrackerApp:
                 self.db.set_setting("api_url", api_url)
                 self.db.set_setting("api_token", data["token"])
                 self.db.set_setting("user_json", json.dumps(data["user"]))
+                self.db.set_setting("door_opening_json", json.dumps(data.get("door_opening")))
                 self.db.set_setting("last_email", email)
-                self.root.after(0, lambda: self._login_success(api_url, data["token"], data["user"]))
+                self.root.after(
+                    0,
+                    lambda: self._login_success(api_url, data["token"], data["user"], data.get("door_opening")),
+                )
             except ApiError as exc:
                 self.root.after(0, lambda: self._login_failed(str(exc)))
             except Exception as exc:  # pragma: no cover
@@ -304,13 +331,17 @@ class TrackerApp:
         self._set_login_busy(False)
         self._show_login_error(message)
 
-    def _login_success(self, api_url: str, token: str, user: dict) -> None:
+    def _login_success(self, api_url: str, token: str, user: dict, door_opening: dict | None = None) -> None:
         self._set_login_busy(False)
         self.api_url = api_url
         self.token = token
         self.user = user
+        self.door_opening = door_opening
         self.sync.trigger()
+        self.settings.reset()
         self._build_main()
+        self.settings.start()
+        self.settings.trigger()
 
     def _try_auto_login(self) -> None:
         if not self.token or not self.user:
@@ -325,6 +356,9 @@ class TrackerApp:
                 data = client.me()
                 apply_schedule_payload(data.get("schedule"), self.db)
                 self.db.set_setting("user_json", json.dumps(data["user"]))
+                if "door_opening" in data:
+                    self.db.set_setting("door_opening_json", json.dumps(data.get("door_opening")))
+                    self.door_opening = data.get("door_opening")
                 self.root.after(0, lambda: self._auto_login_done(api_url, data["user"], None))
             except ApiError as exc:
                 if exc.is_auth_error:
@@ -342,6 +376,8 @@ class TrackerApp:
             self.api_url = api_url
             self.user = user
             self._build_main()
+            self.settings.start()
+            self.settings.trigger()
             if offline:
                 self._append_log("Starting offline. Data will sync when the office server is reachable.")
         else:
@@ -413,25 +449,82 @@ class TrackerApp:
         self.session_status.pack(fill="x", padx=24, pady=(10, 0))
         self.timer_label = tk.Label(session, text="00:00:00", bg=SURFACE, fg=TEXT, font=(MONO, 47, "bold"), anchor="w")
         self.timer_label.pack(fill="x", padx=24, pady=(0, 2))
-        self.session_sub = tk.Label(session, text="Active 00:00:00   ·   Idle 00:00:00   ·   Namaz 00:00:00", bg=SURFACE, fg=MUTED, font=(FONT, 9), anchor="w")
+        self.session_sub = tk.Label(session, text="Active 00:00:00   ·   Idle 00:00:00   ·   Break 00:00:00", bg=SURFACE, fg=MUTED, font=(FONT, 9), anchor="w")
         self.session_sub.pack(fill="x", padx=24)
         self.idle_hint = tk.Label(session, text="", bg=SURFACE, fg=MUTED, font=(FONT, 9), anchor="w")
         self.idle_hint.pack(fill="x", padx=24, pady=(7, 0))
 
         controls = tk.Frame(session, bg=SURFACE)
         controls.pack(fill="x", padx=24, pady=(17, 20))
-        self.start_button = self._button(controls, "▶  Start tracking", self._start, bg=GREEN)
+
+        # Session controls on the first line.
+        control_row = tk.Frame(controls, bg=SURFACE)
+        control_row.pack(fill="x")
+        self.start_button = self._button(control_row, "▶  Start tracking", self._start, bg=GREEN)
         self.start_button.pack(side="left", padx=(0, 8))
-        self.stop_button = self._button(controls, "■  Stop", self._stop, bg=RED_SOFT, fg=RED)
+        self.stop_button = self._button(control_row, "■  Stop", self._stop, bg=RED_SOFT, fg=RED)
         self.stop_button.pack(side="left", padx=(0, 8))
-        asor_rule = config.BREAK_TYPES.get("asor", {"label": "Asor", "minutes": 20})
-        maghrib_rule = config.BREAK_TYPES.get("maghrib", {"label": "Maghrib", "minutes": 15})
-        self.asor_button = self._button(controls, f"{asor_rule['label']} · {asor_rule['minutes']}m", lambda: self._start_break("asor"), bg=SOFT, fg=TEXT, highlightbackground=BORDER, highlightthickness=1)
-        self.asor_button.pack(side="left", padx=(0, 8))
-        self.maghrib_button = self._button(controls, f"{maghrib_rule['label']} · {maghrib_rule['minutes']}m", lambda: self._start_break("maghrib"), bg=SOFT, fg=TEXT, highlightbackground=BORDER, highlightthickness=1)
-        self.maghrib_button.pack(side="left", padx=(0, 8))
-        self.end_break_button = self._button(controls, "End break", self._end_break, bg=ORANGE_SOFT, fg=ORANGE)
+        self.away_button = self._button(
+            control_row,
+            "◉  Working away from PC",
+            self._toggle_away,
+            bg=PURPLE_SOFT,
+            fg=PURPLE,
+            font=(FONT, 9, "bold"),
+            padx=10,
+        )
+        self.away_button.pack(side="left", padx=(0, 8))
+        self.end_break_button = self._button(control_row, "End break", self._end_break, bg=ORANGE_SOFT, fg=ORANGE)
         self.end_break_button.pack(side="left")
+
+        # Break buttons get their own grid so every allowance stays visible in
+        # the default window size. New break types appear automatically.
+        break_row = tk.Frame(controls, bg=SURFACE)
+        break_row.pack(fill="x", pady=(10, 0))
+        for column in range(2):
+            break_row.grid_columnconfigure(column, weight=1, uniform="breaks")
+        self.break_buttons: dict[str, tk.Button] = {}
+        for index, (break_type, rule) in enumerate(config.BREAK_TYPES.items()):
+            button = self._button(
+                break_row,
+                f"{rule.get('label', break_type.title())} · {int(rule.get('minutes', 0))}m",
+                lambda selected=break_type: self._start_break(selected),
+                bg=SOFT,
+                fg=TEXT,
+                highlightbackground=BORDER,
+                highlightthickness=1,
+            )
+            button.grid(
+                row=index // 2,
+                column=index % 2,
+                sticky="ew",
+                padx=(0, 8) if index % 2 == 0 else (0, 0),
+                pady=(0, 8),
+            )
+            self.break_buttons[break_type] = button
+
+        door_row = tk.Frame(controls, bg=SURFACE)
+        door_row.pack(fill="x", pady=(2, 0))
+        self.door_button = self._button(
+            door_row,
+            "I opened the office door · +5 min",
+            self._claim_door,
+            bg=GREEN_SOFT,
+            fg=GREEN_DARK,
+            font=(FONT, 9, "bold"),
+        )
+        self.door_button.pack(fill="x")
+        self.door_status = tk.Label(
+            controls,
+            text="",
+            bg=SURFACE,
+            fg=MUTED,
+            font=(FONT, 8),
+            anchor="w",
+            justify="left",
+            wraplength=560,
+        )
+        self.door_status.pack(fill="x", pady=(6, 0))
 
         # Metrics
         metrics_head = tk.Frame(right_col, bg=BG)
@@ -446,10 +539,12 @@ class TrackerApp:
             metrics.grid_columnconfigure(col, weight=1, uniform="metrics")
 
         self.metric_vars: dict[str, tk.StringVar] = {}
+        self.metric_notes: dict[str, tk.Label] = {}
         metric_specs = [
             ("active", "ACTIVE TIME", GREEN, GREEN_SOFT),
             ("idle", "IDLE TIME", ORANGE, ORANGE_SOFT),
-            ("namaz", "NAMAZ BREAK", PURPLE, PURPLE_SOFT),
+            ("away", "OUTSIDE OFFICE", PURPLE, PURPLE_SOFT),
+            ("namaz", "BREAK TOTAL", PURPLE, PURPLE_SOFT),
             ("screens", "SCREENSHOTS", BLUE, BLUE_SOFT),
             ("keys", "KEYSTROKES", GREEN, GREEN_SOFT),
             ("clicks", "MOUSE CLICKS", BLUE, BLUE_SOFT),
@@ -460,9 +555,10 @@ class TrackerApp:
             tk.Label(card, text=title, bg=SURFACE, fg=MUTED, font=(FONT, 7, "bold")).pack(anchor="w", padx=14, pady=(11, 0))
             var = tk.StringVar(value="0")
             tk.Label(card, textvariable=var, bg=SURFACE, fg=color, font=(MONO, 18, "bold")).pack(anchor="w", padx=14, pady=(0, 1))
-            note = {"active": "Productive time", "idle": f"After {config.IDLE_THRESHOLD_SECONDS // 60} min no input", "namaz": "Today total", "screens": f"Every {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes", "keys": "This session", "clicks": "This session"}[key]
-            tk.Label(card, text=note, bg=SURFACE, fg=MUTED, font=(FONT, 7)).pack(anchor="w", padx=14, pady=(0, 10))
+            note = tk.Label(card, text=self._metric_note_text(key), bg=SURFACE, fg=MUTED, font=(FONT, 7))
+            note.pack(anchor="w", padx=14, pady=(0, 10))
             self.metric_vars[key] = var
+            self.metric_notes[key] = note
 
         # Sync card
         sync_card = self._card(right_col)
@@ -475,7 +571,9 @@ class TrackerApp:
         self.sync_label.pack(side="left", padx=(6, 0))
         self._button(sync_top, "Sync now", self._sync_now, bg=SOFT, fg=TEXT, font=(FONT, 8, "bold"), padx=9, pady=4).pack(side="right")
         self.sync_meta = tk.Label(sync_card, text="", bg=SURFACE, fg=MUTED, font=(FONT, 7), anchor="w")
-        self.sync_meta.pack(fill="x", padx=16, pady=(2, 11))
+        self.sync_meta.pack(fill="x", padx=16, pady=(2, 2))
+        self.settings_meta = tk.Label(sync_card, text="", bg=SURFACE, fg=MUTED, font=(FONT, 7), anchor="w")
+        self.settings_meta.pack(fill="x", padx=16, pady=(0, 11))
 
         # Bottom area
         bottom = tk.Frame(content, bg=BG)
@@ -501,7 +599,7 @@ class TrackerApp:
         style.map("Activity.Treeview", background=[("selected", GREEN_SOFT)], foreground=[("selected", TEXT)])
         self.activity_tree = ttk.Treeview(
             tree_wrap,
-            columns=("time", "keys", "clicks", "active", "idle", "kind"),
+            columns=("time", "keys", "clicks", "active", "idle", "away", "kind"),
             show="headings",
             style="Activity.Treeview",
             height=6,
@@ -512,12 +610,14 @@ class TrackerApp:
             ("clicks", "CLICKS", 65),
             ("active", "ACTIVE", 70),
             ("idle", "IDLE", 70),
+            ("away", "AWAY", 70),
             ("kind", "TYPE", 70),
         ):
             self.activity_tree.heading(column, text=label)
             self.activity_tree.column(column, width=width, anchor="w", stretch=column == "time")
         self.activity_tree.pack(fill="both", expand=True)
         self.activity_tree.tag_configure("idle", foreground=ORANGE)
+        self.activity_tree.tag_configure("away", foreground=PURPLE)
         self.activity_tree.tag_configure("active", foreground=TEXT)
 
         side = tk.Frame(bottom, bg=BG)
@@ -526,19 +626,11 @@ class TrackerApp:
         info_card = self._card(side)
         info_card.pack(fill="x")
         tk.Label(info_card, text="OFFICE RULES", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", padx=16, pady=(11, 5))
-        rules = [
-            f"Window {index + 1} · {start.strftime('%H:%M')} – {end.strftime('%H:%M')}"
-            for index, (start, end) in enumerate(config.WORK_WINDOWS)
-        ]
-        rules.extend([
-            f"Idle threshold · {config.IDLE_THRESHOLD_SECONDS // 60} minutes without input",
-            f"Screenshots · random once per {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes",
-            " · ".join(f"{rule['label']} · {rule['minutes']} minutes" for rule in config.BREAK_TYPES.values()),
-        ])
-        for text in rules:
-            tk.Label(info_card, text="•  " + text, bg=SURFACE, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=16, pady=1)
+        self.rules_box = tk.Frame(info_card, bg=SURFACE)
+        self.rules_box.pack(fill="x", padx=16, pady=1)
+        self._render_rules()
 
-        self.today_label = tk.Label(info_card, text="Today: 0m active · 0m idle · 0m namaz", bg=SURFACE, fg=TEXT, font=(FONT, 8, "bold"), anchor="w")
+        self.today_label = tk.Label(info_card, text="Today: 0m active · 0m idle · 0m namaz · 0m toilet", bg=SURFACE, fg=TEXT, font=(FONT, 8, "bold"), anchor="w")
         self.today_label.pack(fill="x", padx=16, pady=(8, 4))
 
         self.autostart_button = self._button(info_card, "", self._toggle_autostart, bg=SOFT, fg=TEXT, font=(FONT, 8, "bold"), padx=9, pady=4)
@@ -552,9 +644,141 @@ class TrackerApp:
 
         self._refresh_autostart_button()
         self._append_log("Tracker ready. Office hours and idle rules are enforced.")
+        self._render_door_status()
         if self.engine.resume_if_possible():
             self.sync.trigger()
         self._tick_loop()
+
+    # ------------------------------------------------------------------ schedule
+    def _inactivity_rule_text(self) -> str:
+        idle_minutes = config.IDLE_THRESHOLD_SECONDS // 60
+        stop_minutes = config.STOP_AFTER_SECONDS // 60
+
+        if idle_minutes > 0 and stop_minutes > 0:
+            if idle_minutes < stop_minutes:
+                return (
+                    f"Idle after {idle_minutes} min, tracking stops after "
+                    f"{stop_minutes} min without input"
+                )
+            return f"Tracking stops after {stop_minutes} min without input (no idle time)"
+        if idle_minutes > 0:
+            return f"Idle time starts after {idle_minutes} minutes without input"
+        if stop_minutes > 0:
+            return f"Tracking stops after {stop_minutes} minutes without input"
+        return "Idle tracking and automatic stop are disabled"
+
+    def _rule_texts(self) -> list[str]:
+        texts = [
+            f"Window {index + 1} · {start.strftime('%H:%M')} – {end.strftime('%H:%M')}"
+            for index, (start, end) in enumerate(config.WORK_WINDOWS)
+        ]
+        texts.append(f"Inactivity · {self._inactivity_rule_text()}")
+        texts.append("Away mode · bypasses the stop timer and screenshots; office hours still apply")
+        texts.append(f"Screenshots · random once per {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes")
+        texts.append(" · ".join(f"{rule['label']} · {rule['minutes']} minutes" for rule in config.BREAK_TYPES.values()))
+        texts.append("Tracking stops automatically if a break runs past its allowance")
+        return texts
+
+    def _render_rules(self) -> None:
+        box = getattr(self, "rules_box", None)
+        if box is None:
+            return
+        for child in box.winfo_children():
+            child.destroy()
+        for text in self._rule_texts():
+            tk.Label(box, text="•  " + text, bg=SURFACE, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", pady=1)
+
+    def _metric_note_text(self, key: str) -> str:
+        if config.IDLE_THRESHOLD_SECONDS > 0:
+            idle_note = f"After {config.IDLE_THRESHOLD_SECONDS // 60} min no input"
+        else:
+            idle_note = "Idle tracking disabled"
+        return {
+            "active": "Productive time",
+            "idle": idle_note,
+            "away": "Working without this PC",
+            "namaz": "Namaz + toilet",
+            "screens": f"Every {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes",
+            "keys": "This session",
+            "clicks": "This session",
+        }.get(key, "")
+
+    def _refresh_metric_notes(self) -> None:
+        for key, label in getattr(self, "metric_notes", {}).items():
+            try:
+                label.configure(text=self._metric_note_text(key))
+            except tk.TclError:
+                pass
+
+    def _refresh_break_buttons(self) -> None:
+        for break_type, button in getattr(self, "break_buttons", {}).items():
+            rule = config.BREAK_TYPES.get(break_type, {})
+            try:
+                button.configure(
+                    text=f"{rule.get('label', break_type.title())} · {int(rule.get('minutes', 0))}m"
+                )
+            except tk.TclError:
+                pass
+
+    def _on_settings_changed(self, schedule: dict | None = None) -> None:
+        """Called from the settings watcher thread when the admin changed something.
+
+        Tkinter may only be touched from the main thread, so the change is
+        queued here and picked up by the UI tick loop.
+        """
+        self._pending_settings.put(schedule or {})
+
+    def _drain_settings(self) -> None:
+        """Apply queued setting changes. Runs on the Tk main thread."""
+        latest = None
+        while True:
+            try:
+                latest = self._pending_settings.get_nowait()
+            except queue.Empty:
+                break
+
+        if latest is None:
+            return
+
+        self.settings_applied_at = dhaka_now()
+        before = self._schedule_display_snapshot()
+        try:
+            self.engine.refresh_schedule()
+            self._render_rules()
+            self._refresh_metric_notes()
+            self._refresh_break_buttons()
+        except Exception as exc:  # pragma: no cover - defensive
+            log.exception("Could not refresh the schedule labels")
+            self._append_log(f"Settings warning: {exc}")
+            return
+
+        if self.view == "main" and before != self._schedule_display_snapshot():
+            self._append_log("Office settings were updated by the admin and applied instantly.")
+
+    def _schedule_display_snapshot(self) -> tuple:
+        """What the screen currently shows about the office rules."""
+        parts: list = []
+
+        box = getattr(self, "rules_box", None)
+        if box is not None:
+            try:
+                parts.append(tuple(label.cget("text") for label in box.winfo_children()))
+            except tk.TclError:
+                parts.append(())
+
+        for widget in getattr(self, "break_buttons", {}).values():
+            try:
+                parts.append(widget.cget("text"))
+            except tk.TclError:
+                parts.append("")
+
+        for label in getattr(self, "metric_notes", {}).values():
+            try:
+                parts.append(label.cget("text"))
+            except tk.TclError:
+                parts.append("")
+
+        return tuple(parts)
 
     # ------------------------------------------------------------------ actions
     def _start(self) -> None:
@@ -585,9 +809,11 @@ class TrackerApp:
     def _start_break(self, break_type: str) -> None:
         break_config = config.BREAK_TYPES[break_type]
         if not messagebox.askyesno(
-            "Start namaz break?",
-            f"{break_config['label']} break is {break_config['minutes']} minutes.\n\n"
-            "Time tracking and screenshots will pause during the break.",
+            f"Start {break_config['label']}?",
+            f"{break_config['label']} is {break_config['minutes']} minutes.\n\n"
+            "Time tracking and screenshots will pause during the break. "
+            "If you do not return and end the break before the allowance ends, "
+            "time tracking stops automatically.",
             parent=self.root,
         ):
             return
@@ -598,9 +824,189 @@ class TrackerApp:
         self.engine.end_break()
         self.sync.trigger()
 
+    def _toggle_away(self) -> None:
+        snap = self.engine.snapshot()
+        if snap["state"] != "running":
+            return
+        turning_on = not snap["away"]
+        if turning_on:
+            confirmed = messagebox.askyesno(
+                "Work away from this PC?",
+                "Time will keep counting without keyboard or mouse input, and screenshots "
+                "and idle auto-stop will be paused.\n\n"
+                "Use this when you are working in the office with another device or without "
+                "this computer. Office hours still apply. Turn it off as soon as you return.",
+                parent=self.root,
+            )
+            if not confirmed:
+                return
+        if self.engine.set_away(turning_on):
+            self.sync.trigger()
+            self._append_log(
+                "Away mode on. Away time is shown separately in daily and monthly reports."
+                if turning_on
+                else "Away mode off. Active and idle tracking resumed."
+            )
+
     def _sync_now(self) -> None:
         self.sync.trigger()
         self._append_log("Manual sync requested.")
+
+    # ------------------------------------------------------------------ door bonus
+    def _claim_door(self) -> None:
+        if self._door_busy or not self.token:
+            return
+        opening = self.door_opening or {}
+        if opening.get("is_mine"):
+            return
+        if not messagebox.askyesno(
+            "Claim the door-open bonus?",
+            "Only the first staff member to claim each day receives the 5-minute bonus. "
+            "The admin will then accept or reject it.\n\nClaim it now?",
+            parent=self.root,
+        ):
+            return
+
+        self._door_busy = True
+        self._render_door_status()
+        api_url, token = self.api_url, self.token
+
+        def worker() -> None:
+            try:
+                data = ApiClient(api_url, token).claim_door_opening()
+                self.root.after(0, lambda: self._door_claim_done(data, None))
+            except ApiError as exc:
+                self.root.after(0, lambda error=exc: self._door_claim_done(error.payload or {}, error))
+            except Exception as exc:  # pragma: no cover
+                log.exception("Door-open claim failed")
+                self.root.after(
+                    0,
+                    lambda error=exc: self._door_claim_done({}, ApiError(f"Unexpected error: {error}")),
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _door_claim_done(self, data: dict, error: ApiError | None) -> None:
+        self._door_busy = False
+        opening = data.get("door_opening")
+        if opening:
+            self.door_opening = opening
+            self.db.set_setting("door_opening_json", json.dumps(opening))
+
+        if error is not None and error.status != 409:
+            self._render_door_status()
+            self._append_log(f"Door-open claim failed: {error}")
+            messagebox.showerror("Door-open bonus", str(error), parent=self.root)
+            return
+
+        self._render_door_status()
+        if error is not None:
+            winner = (opening or {}).get("user", {}).get("name", "another staff member")
+            self._append_log(f"Door-open bonus already claimed by {winner} today.")
+            messagebox.showinfo(
+                "Door-open bonus",
+                f"Today's door-open bonus was already claimed by {winner}.",
+                parent=self.root,
+            )
+        elif data.get("claimed"):
+            self._append_log(
+                "Door-open bonus claimed. Waiting for admin approval."
+                if not data.get("already_claimed")
+                else "You already claimed today's door-open bonus."
+            )
+
+    def _refresh_door_status_async(self) -> None:
+        if self._door_busy or not self.token:
+            return
+        api_url, token = self.api_url, self.token
+
+        def worker() -> None:
+            try:
+                data = ApiClient(api_url, token).door_opening_today()
+            except Exception:
+                return
+            self.root.after(0, lambda: self._apply_door_status(data.get("door_opening")))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_door_status(self, opening: dict | None) -> None:
+        self.door_opening = opening
+        self.db.set_setting("door_opening_json", json.dumps(opening))
+        self._render_door_status()
+
+    def _render_door_status(self) -> None:
+        button = getattr(self, "door_button", None)
+        status = getattr(self, "door_status", None)
+        if button is None or status is None:
+            return
+
+        opening = self.door_opening or {}
+        bonus_seconds = int(opening.get("bonus_seconds") or 300)
+        bonus_minutes = max(1, round(bonus_seconds / 60))
+        claim_label = f"I opened the office door · +{bonus_minutes} min"
+
+        try:
+            if not opening:
+                button.configure(
+                    text=claim_label,
+                    state="normal" if not self._door_busy else "disabled",
+                    bg=GREEN_SOFT,
+                    fg=GREEN_DARK,
+                    activebackground=GREEN_SOFT,
+                )
+                status.configure(
+                    text="Not claimed today. The first staff member to claim gets the daily door-open bonus.",
+                    fg=MUTED,
+                )
+                return
+
+            claimed_at = parse_iso(opening.get("claimed_at"))
+            claimed_text = format_local(claimed_at, "%I:%M %p") if claimed_at else "earlier today"
+            name = (opening.get("user") or {}).get("name") or "another staff member"
+
+            if opening.get("is_mine"):
+                state = opening.get("status")
+                if state == "accepted":
+                    text = (
+                        f"Admin accepted your +{bonus_minutes} min door-open bonus. "
+                        "It is included in your monthly total."
+                    )
+                    button_text, fg = f"Door bonus accepted · +{bonus_minutes} min", GREEN_DARK
+                elif state == "rejected":
+                    text = f"Admin rejected today's +{bonus_minutes} min door-open bonus."
+                    button_text, fg = "Door bonus rejected", RED
+                else:
+                    text = (
+                        f"You claimed today's +{bonus_minutes} min door-open bonus at {claimed_text}. "
+                        "Waiting for admin approval."
+                    )
+                    button_text, fg = "Door bonus claimed · pending approval", ORANGE
+                button.configure(
+                    text=button_text,
+                    state="disabled",
+                    bg=SOFT,
+                    fg=fg,
+                    activebackground=SOFT,
+                )
+                status.configure(text=text, fg=fg)
+                return
+
+            button.configure(
+                text="Door bonus already claimed today",
+                state="disabled",
+                bg=SOFT,
+                fg=MUTED,
+                activebackground=SOFT,
+            )
+            status.configure(
+                text=(
+                    f"Today's door-open bonus was claimed by {name} at {claimed_text}. "
+                    "Only the first staff member each day receives it."
+                ),
+                fg=MUTED,
+            )
+        except tk.TclError:
+            pass
 
     def _toggle_autostart(self) -> None:
         try:
@@ -636,8 +1042,11 @@ class TrackerApp:
         api_url = self.api_url
         self.token = None
         self.user = None
+        self.settings.stop()
         self.db.set_setting("api_token", None)
         self.db.set_setting("user_json", None)
+        self.db.set_setting("door_opening_json", None)
+        self.door_opening = None
         if token:
             def worker() -> None:
                 try:
@@ -659,12 +1068,16 @@ class TrackerApp:
             return
         try:
             self.engine.tick()
+            self._drain_settings()
             self._refresh_ui()
             self._drain_messages()
             now = datetime.now().timestamp()
             if now - self._last_activity_refresh >= 5:
                 self._refresh_activity_table()
                 self._last_activity_refresh = now
+            if now - self._last_door_refresh >= 30:
+                self._last_door_refresh = now
+                self._refresh_door_status_async()
         except Exception as exc:  # pragma: no cover
             log.exception("UI tick failed")
             self._append_log(f"UI warning: {exc}")
@@ -674,6 +1087,9 @@ class TrackerApp:
         snap = self.engine.snapshot()
         state = snap["state"]
         schedule = snap["schedule"]
+        # The big timer counts up during a session, but counts down while on a
+        # break so it is obvious that active time is paused.
+        display_seconds = snap["elapsed"]
         self.top_clock.configure(text=format_clock())
 
         if schedule.is_open:
@@ -685,25 +1101,59 @@ class TrackerApp:
             self.schedule_text.configure(text=f"{schedule_windows_label()}  ·  Asia/Dhaka")
             self.schedule_right.configure(text=f"Next start {format_local(schedule.next_start, '%d %b, %I:%M %p')}", fg=MUTED)
 
-        if state == "running":
+        if state == "running" and snap["away"]:
+            status_text = "TRACKING · AWAY"
+            status_bg, status_fg = PURPLE_SOFT, PURPLE
+            session_text = "Working away from this PC"
+            hint = (
+                "Away mode is on — time keeps counting without input. "
+                "Screenshots and idle auto-stop are paused. "
+                f"Away time so far: {format_duration(snap['away_seconds'], True)}."
+            )
+            hint_fg = PURPLE
+            self.timer_label.configure(fg=PURPLE)
+        elif state == "running":
             status_text = "TRACKING"
             status_bg, status_fg = GREEN_SOFT, GREEN_DARK
             session_text = "Work session in progress"
-            hint = f"Activity detected just now · idle starts after {config.IDLE_THRESHOLD_SECONDS // 60} minutes without input"
-            hint_fg = MUTED
-            if snap["is_idle"]:
-                hint = f"Idle for {format_duration(snap['idle_age'])} — this time is being recorded as idle"
-                hint_fg = ORANGE
+            if config.STOP_AFTER_SECONDS > 0:
+                limit = max(1, int(config.STOP_AFTER_SECONDS))
+                remaining = max(0, limit - int(snap["idle_age"]))
+                hint = f"Activity detected just now · tracking stops after {limit // 60} minutes without input"
+                hint_fg = MUTED
+                if snap["idle_age"] >= 60 and snap["is_idle"]:
+                    hint = (
+                        f"Idle for {format_duration(snap['idle_age'])} — recording idle; "
+                        f"tracking stops in {format_duration(remaining)}"
+                    )
+                    hint_fg = ORANGE
+                elif snap["idle_age"] >= 60:
+                    hint = (
+                        f"No input for {format_duration(snap['idle_age'])} — "
+                        f"tracking stops in {format_duration(remaining)}"
+                    )
+                    hint_fg = ORANGE
+            elif config.IDLE_THRESHOLD_SECONDS > 0:
+                hint = f"Activity detected just now · idle starts after {config.IDLE_THRESHOLD_SECONDS // 60} minutes without input"
+                hint_fg = MUTED
+                if snap["is_idle"]:
+                    hint = f"Idle for {format_duration(snap['idle_age'])} — this time is being recorded as idle"
+                    hint_fg = ORANGE
+            else:
+                hint = "Activity detected just now · idle tracking and automatic stop are disabled"
+                hint_fg = MUTED
             self.timer_label.configure(fg=TEXT)
         elif state == "on_break":
-            status_text = "ON NAMAZ BREAK"
+            break_type = snap["break_type"] or ""
+            status_text = "ON TOILET BREAK" if break_type == "toilet" else "ON NAMAZ BREAK"
             status_bg, status_fg = ORANGE_SOFT, ORANGE
-            label = config.BREAK_TYPES.get(snap["break_type"] or "", {}).get("label", "Namaz")
+            label = config.BREAK_TYPES.get(break_type, {}).get("label", "Break")
             remaining = 0
             if snap["break_ends_at"]:
                 remaining = max(0, int((snap["break_ends_at"] - datetime.now(snap["break_ends_at"].tzinfo)).total_seconds()))
-            session_text = f"{label} break · {format_duration(remaining, True)} remaining"
-            hint = "Tracking and screenshots are paused. Press End break when finished."
+            display_seconds = remaining
+            session_text = f"{label} · {format_duration(remaining, True)} remaining"
+            hint = "Tracking and screenshots are paused. Press End break when finished; tracking stops automatically at 00:00."
             hint_fg = ORANGE
             self.timer_label.configure(fg=ORANGE)
         else:
@@ -716,24 +1166,33 @@ class TrackerApp:
 
         self.status_pill.configure(text=status_text, bg=status_bg, fg=status_fg)
         self.session_status.configure(text=session_text)
-        self.timer_label.configure(text=format_duration(snap["elapsed"], clock=True))
+        self.timer_label.configure(text=format_duration(display_seconds, clock=True))
         self.session_sub.configure(
             text=(
                 f"Active {format_duration(snap['active_seconds'], True)}   ·   "
                 f"Idle {format_duration(snap['idle_seconds'], True)}   ·   "
-                f"Namaz {format_duration(snap['break_seconds'], True)}"
+                f"Away {format_duration(snap['away_seconds'], True)}   ·   "
+                f"Break {format_duration(snap['break_seconds'], True)}"
             )
         )
         self.idle_hint.configure(text=hint, fg=hint_fg)
 
         self.start_button.configure(state="normal" if state == "idle" and schedule.is_open else "disabled")
         self.stop_button.configure(state="normal" if state in ("running", "on_break") else "disabled")
-        self.asor_button.configure(state="normal" if state == "running" else "disabled")
-        self.maghrib_button.configure(state="normal" if state == "running" else "disabled")
+        self.away_button.configure(
+            state="normal" if state == "running" else "disabled",
+            text=("←  Return to PC" if snap["away"] else "◉  Working away from PC"),
+            bg=PURPLE if snap["away"] else PURPLE_SOFT,
+            fg="#ffffff" if snap["away"] else PURPLE,
+            activebackground=PURPLE if snap["away"] else PURPLE_SOFT,
+        )
+        for button in getattr(self, "break_buttons", {}).values():
+            button.configure(state="normal" if state == "running" and not snap["away"] else "disabled")
         self.end_break_button.configure(state="normal" if state == "on_break" else "disabled")
 
         self.metric_vars["active"].set(format_duration(snap["active_seconds"], True))
         self.metric_vars["idle"].set(format_duration(snap["idle_seconds"], True))
+        self.metric_vars["away"].set(format_duration(snap["away_seconds"], True))
         self.metric_vars["namaz"].set(format_duration(snap["break_seconds"], True))
         self.metric_vars["screens"].set(str(snap["screenshot_count"]))
         session_uuid = self.engine.session_uuid
@@ -745,7 +1204,9 @@ class TrackerApp:
         self.metric_vars["keys"].set(f"{keys:,}")
         self.metric_vars["clicks"].set(f"{clicks:,}")
 
-        if state == "running" and snap["next_screenshot_at"]:
+        if state == "running" and snap["away"]:
+            self.shot_hint.configure(text="Screenshots paused in away mode")
+        elif state == "running" and snap["next_screenshot_at"]:
             remaining = max(0, int((snap["next_screenshot_at"] - datetime.now(snap["next_screenshot_at"].tzinfo)).total_seconds()))
             self.shot_hint.configure(text=f"Next screenshot in {format_duration(remaining)}")
         elif state == "on_break":
@@ -754,11 +1215,14 @@ class TrackerApp:
             self.shot_hint.configure(text="Screenshots paused")
 
         today = self.db.today_summary(dhaka_now().date())
+        today_breaks = self.db.today_break_totals(dhaka_now().date())
         self.today_label.configure(
             text=(
                 f"Today: {format_duration(today['active_seconds'])} active · "
                 f"{format_duration(today['idle_seconds'])} idle · "
-                f"{format_duration(today['break_seconds'])} namaz"
+                f"{format_duration(today['away_seconds'])} away · "
+                f"{format_duration(today_breaks['namaz'])} namaz · "
+                f"{format_duration(today_breaks['toilet'])} toilet"
             )
         )
 
@@ -775,6 +1239,35 @@ class TrackerApp:
             self.sync_dot.configure(fg=ORANGE)
             self.sync_label.configure(text="Waiting for office server", fg=ORANGE)
             self.sync_meta.configure(text="Data is stored locally and will retry automatically.")
+
+        self._refresh_settings_status()
+
+    def _refresh_settings_status(self) -> None:
+        """Show whether admin setting changes are arriving live."""
+        watcher = getattr(self, "settings", None)
+        if watcher is None or not watcher.is_running:
+            self.settings_meta.configure(text="Live settings: off", fg=ORANGE)
+            return
+
+        if watcher.last_error:
+            self.settings_meta.configure(
+                text=f"Live settings: retrying · {watcher.last_error[:70]}",
+                fg=ORANGE,
+            )
+            return
+
+        if watcher.last_applied_at:
+            self.settings_meta.configure(
+                text=f"Live settings: on · last update {format_local(watcher.last_applied_at, '%I:%M:%S %p')}",
+                fg=GREEN_DARK,
+            )
+        elif watcher.last_check_at:
+            self.settings_meta.configure(
+                text=f"Live settings: on · checked {format_local(watcher.last_check_at, '%I:%M:%S %p')}",
+                fg=MUTED,
+            )
+        else:
+            self.settings_meta.configure(text="Live settings: on · waiting for the first check", fg=MUTED)
 
     def _refresh_activity_table(self) -> None:
         for item in self.activity_tree.get_children():
@@ -793,7 +1286,13 @@ class TrackerApp:
         for row in rows:
             moment = parse_iso(row["minute_start"])
             minute = format_local(moment, "%I:%M %p") if moment else row["minute_start"]
-            kind = "Idle" if row["is_idle"] else "Active"
+            away_seconds = int(row["away_seconds"])
+            if away_seconds:
+                kind = "Away"
+            elif row["is_idle"]:
+                kind = "Idle"
+            else:
+                kind = "Active"
             self.activity_tree.insert(
                 "",
                 "end",
@@ -803,9 +1302,10 @@ class TrackerApp:
                     f"{int(row['clicks']):,}",
                     f"{int(row['active_seconds'])}s",
                     f"{int(row['idle_seconds'])}s",
+                    f"{away_seconds}s",
                     kind,
                 ),
-                tags=("idle" if row["is_idle"] else "active",),
+                tags=("away" if away_seconds else ("idle" if row["is_idle"] else "active"),),
             )
 
     def _append_log(self, message: str) -> None:
@@ -838,6 +1338,7 @@ class TrackerApp:
             self.sync.trigger()
         self.engine.stop_listeners()
         self.sync.stop()
+        self.settings.stop()
         try:
             self.db.close()
         except Exception:

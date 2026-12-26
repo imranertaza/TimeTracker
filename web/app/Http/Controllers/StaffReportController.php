@@ -19,7 +19,7 @@ class StaffReportController extends Controller
     {
         $user = $request->user();
 
-        if (! $user->isStaff()) {
+        if ($user->isAdmin()) {
             return redirect()->route('admin.reports.index');
         }
 
@@ -27,15 +27,18 @@ class StaffReportController extends Controller
             ? WorkSchedule::local($request->query('date'))->startOfDay()
             : WorkSchedule::now()->startOfDay();
         $month = $this->reports->localMonth($request->query('month'));
-        $mode = $this->reports->normaliseMode(OfficeSetting::current()->total_time_mode);
+        $setting = OfficeSetting::current();
+        $mode = $this->reports->normaliseMode($setting->total_time_mode);
+        $includeAway = (bool) $setting->total_time_include_away;
 
         return view('reports.mine', [
             'date' => $date,
-            'summary' => $this->reports->daily($user, $date),
+            'summary' => $this->reports->daily($user, $date, $mode, $includeAway),
             'month' => $month,
-            'monthly' => $this->reports->monthly($user, $month, $mode),
+            'monthly' => $this->reports->monthly($user, $month, $mode, $includeAway),
             'mode' => $mode,
             'modes' => $this->reports->totalModes(),
+            'includeAway' => $includeAway,
             'schedule' => WorkSchedule::status(null, $user),
             'windows' => WorkSchedule::windows($user),
             'breaks' => WorkSchedule::breakRules($user),

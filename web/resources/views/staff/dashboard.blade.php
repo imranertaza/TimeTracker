@@ -18,6 +18,7 @@
             <input class="input input-sm" type="date" name="date" value="{{ $summary['date']->format('Y-m-d') }}">
             <button class="button button-secondary button-sm" type="submit">View day</button>
             <a class="button button-secondary button-sm" href="{{ route('reports.mine', ['date' => $summary['date']->format('Y-m-d'), 'month' => $summary['date']->format('Y-m')]) }}">My reports</a>
+            <a class="button button-secondary button-sm" href="{{ route('manual-time.index') }}">Manual time</a>
         </form>
     </div>
 
@@ -25,10 +26,12 @@
         <div class="hero-kicker">Today · Dhaka time</div>
         <h3 class="hero-title">{{ \App\Support\Format::statusLabel($status) }}</h3>
         <p class="hero-subtitle">
-            @if($status === 'running')
+            @if($status === 'running' && $summary['away'])
+                You are working away from this PC. Time keeps counting without keyboard or mouse input.
+            @elseif($status === 'running')
                 The desktop tracker is running. Keep it open during your shift.
             @elseif($status === 'paused')
-                You are currently on a namaz break.
+                You are currently on a namaz or toilet break.
             @else
                 Start tracking from the desktop app inside an allowed work window.
             @endif
@@ -43,8 +46,24 @@
                 <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['idle_seconds'], true) }}</div>
             </div>
             <div>
+                <div class="hero-stat-label">Outside office</div>
+                <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['away_seconds'], true) }}</div>
+            </div>
+            <div>
                 <div class="hero-stat-label">Namaz</div>
                 <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['namaz']['total'], true) }}</div>
+            </div>
+            <div>
+                <div class="hero-stat-label">Toilet</div>
+                <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['toilet_seconds'], true) }}</div>
+            </div>
+            <div>
+                <div class="hero-stat-label">Door open</div>
+                <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['door_open_claimed_seconds'], true) }}</div>
+            </div>
+            <div>
+                <div class="hero-stat-label">Manual</div>
+                <div class="hero-stat-value">{{ \App\Support\Format::duration($summary['manual_seconds'], true) }}</div>
             </div>
             <div>
                 <div class="hero-stat-label">Tracked</div>
@@ -53,7 +72,12 @@
         </div>
     </section>
 
-    <div class="grid grid-4 mb-3">
+    <div class="grid grid-9 mb-3">
+        <div class="card stat-card tone-blue">
+            <div class="stat-label">Outside office</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($summary['away_seconds']) }}</div>
+            <div class="stat-note">Away from this PC</div>
+        </div>
         <div class="card stat-card tone-green">
             <div class="stat-label">Keyboard presses</div>
             <div class="stat-value">{{ number_format($summary['keystrokes']) }}</div>
@@ -69,10 +93,46 @@
             <div class="stat-value">{{ \App\Support\Format::duration($summary['namaz']['asor']) }}</div>
             <div class="stat-note">{{ \App\Support\WorkSchedule::breakRules(auth()->user())['asor']['minutes'] }} minute allowance</div>
         </div>
+        <div class="card stat-card tone-purple">
+            <div class="stat-label">Johor break</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($summary['namaz']['johor']) }}</div>
+            <div class="stat-note">{{ \App\Support\WorkSchedule::breakRules(auth()->user())['johor']['minutes'] }} minute allowance</div>
+        </div>
         <div class="card stat-card tone-orange">
             <div class="stat-label">Maghrib break</div>
             <div class="stat-value">{{ \App\Support\Format::duration($summary['namaz']['maghrib']) }}</div>
             <div class="stat-note">{{ \App\Support\WorkSchedule::breakRules(auth()->user())['maghrib']['minutes'] }} minute allowance</div>
+        </div>
+        <div class="card stat-card tone-blue">
+            <div class="stat-label">Toilet break</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($summary['toilet_seconds']) }}</div>
+            <div class="stat-note">{{ \App\Support\WorkSchedule::breakRules(auth()->user())['toilet']['minutes'] }} minute allowance</div>
+        </div>
+        <div class="card stat-card tone-green">
+            <div class="stat-label">Door-open bonus</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($summary['door_open_claimed_seconds']) }}</div>
+            <div class="stat-note">
+                @if($summary['door_open_status'] === 'accepted')
+                    Accepted in your total
+                @elseif($summary['door_open_status'] === 'pending')
+                    Waiting for admin approval
+                @elseif($summary['door_open_status'] === 'rejected')
+                    Rejected by admin
+                @else
+                    Not claimed today
+                @endif
+            </div>
+        </div>
+        <div class="card stat-card tone-purple">
+            <div class="stat-label">Manual time</div>
+            <div class="stat-value">{{ \App\Support\Format::duration($summary['manual_seconds']) }}</div>
+            <div class="stat-note">
+                @if($summary['manual_pending_seconds'] > 0)
+                    {{ \App\Support\Format::duration($summary['manual_pending_seconds']) }} waiting for approval
+                @else
+                    Approved manual time
+                @endif
+            </div>
         </div>
     </div>
 
@@ -161,10 +221,12 @@
                 <tr>
                     <th>Started</th>
                     <th>Ended</th>
+                    <th>Elapsed</th>
                     <th>Status</th>
                     <th>Active</th>
                     <th>Idle</th>
-                    <th>Namaz</th>
+                    <th>Outside office</th>
+                    <th>Breaks</th>
                     <th>Shots</th>
                     <th></th>
                 </tr>
@@ -172,17 +234,23 @@
                 <tbody>
                 @forelse($summary['sessions'] as $session)
                     <tr>
-                        <td class="num">{{ \App\Support\Format::time($session->started_at) }}</td>
-                        <td class="num">{{ \App\Support\Format::time($session->ended_at) }}</td>
-                        <td><span class="badge {{ \App\Support\Format::statusClass($session->status) }}">{{ \App\Support\Format::statusLabel($session->status) }}</span></td>
+                        <td class="num">{{ \App\Support\Format::timeWithSeconds($session->started_at) }}</td>
+                        <td class="num">{{ \App\Support\Format::timeWithSeconds($session->ended_at) }}</td>
+                        <td class="num muted">{{ \App\Support\Format::elapsed($session->started_at, $session->ended_at) }}</td>
+                        <td>
+                            <span class="badge {{ \App\Support\Format::statusClass($session->status) }}">{{ \App\Support\Format::statusLabel($session->status) }}</span>
+                            @if($session->away && $session->is_running)<span class="badge badge-warning">Away</span>@endif
+                        </td>
                         <td class="num strong">{{ \App\Support\Format::duration($session->active_seconds) }}</td>
                         <td class="num tone-orange">{{ \App\Support\Format::duration($session->idle_seconds) }}</td>
+                        <td class="num tone-blue">{{ \App\Support\Format::duration($session->away_seconds) }}</td>
                         <td class="num tone-purple">{{ \App\Support\Format::duration($session->break_seconds) }}</td>
                         <td class="num">{{ $session->screenshots_count }}</td>
                         <td class="text-right"><a class="button button-secondary button-sm" href="{{ route('sessions.show', $session) }}">Details</a></td>
                     </tr>
                 @empty
-                    <tr><td colspan="8"><div class="empty"><div class="empty-icon">◷</div>No sessions for this date.</div></td></tr>
+                        <tr><td colspan="10"><div class="empty"><div class="empty-icon">◷</div>No sessions for this date.</div></td></tr>
+
                 @endforelse
                 </tbody>
             </table>
@@ -193,8 +261,8 @@
         <div class="card">
             <div class="card-head">
                 <div>
-                    <h3 class="card-title">Namaz breaks</h3>
-                    <div class="card-subtitle">Total {{ \App\Support\Format::duration($summary['namaz']['total']) }} today</div>
+                    <h3 class="card-title">Namaz and toilet breaks</h3>
+                    <div class="card-subtitle">Namaz {{ \App\Support\Format::duration($summary['namaz']['total']) }} · Toilet {{ \App\Support\Format::duration($summary['toilet_seconds']) }} today</div>
                 </div>
             </div>
             <div class="table-wrap">
@@ -208,7 +276,7 @@
                             <td class="num">{{ \App\Support\Format::duration($break->duration_seconds) }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="3"><div class="empty">No namaz breaks recorded.</div></td></tr>
+                        <tr><td colspan="3"><div class="empty">No breaks recorded.</div></td></tr>
                     @endforelse
                     </tbody>
                 </table>

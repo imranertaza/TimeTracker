@@ -18,7 +18,7 @@ class DashboardController extends Controller
         $user = $request->user();
         $date = $request->query('date');
 
-        if ($user->isAdmin()) {
+        if ($user->isAdmin() || $user->hasPermission('reports.daily.view')) {
             $team = $this->reports->teamDaily($date);
             $totals = $this->reports->teamTotals($team);
             $day = $date ? WorkSchedule::local($date)->startOfDay() : WorkSchedule::now()->startOfDay();
@@ -28,11 +28,14 @@ class DashboardController extends Controller
                 'totals' => $totals,
                 'date' => $day,
                 'schedule' => WorkSchedule::status(null, $user),
-                'recentScreenshots' => \App\Models\Screenshot::query()
-                    ->with('user')
-                    ->latest('taken_at')
-                    ->limit(8)
-                    ->get(),
+                'canViewScreenshots' => $user->hasPermission('screenshots.view_all'),
+                'recentScreenshots' => $user->hasPermission('screenshots.view_all')
+                    ? \App\Models\Screenshot::query()
+                        ->with('user')
+                        ->latest('taken_at')
+                        ->limit(8)
+                        ->get()
+                    : collect(),
             ]);
         }
 

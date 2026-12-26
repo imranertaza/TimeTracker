@@ -76,6 +76,17 @@ class ApiClient:
     def me(self) -> dict:
         return self._request("GET", "auth/me")
 
+    def settings(self, since: str | None = None) -> dict:
+        """Ask the server whether the office settings changed.
+
+        The server answers with ``{"version": ..., "changed": bool}`` and only
+        sends the full schedule when something actually changed.
+        """
+        path = "settings"
+        if since:
+            path += "?" + urllib.parse.urlencode({"since": since})
+        return self._request("GET", path)
+
     def logout(self) -> dict:
         return self._request("POST", "auth/logout")
 
@@ -97,12 +108,14 @@ class ApiClient:
         status: str,
         activity: list[dict],
         breaks: list[dict],
+        away: bool = False,
     ) -> dict:
         return self._request(
             "POST",
             f"sessions/{session_uuid}/sync",
             {
                 "status": status,
+                "away": away,
                 "activity": activity,
                 "breaks": breaks,
             },
@@ -110,6 +123,13 @@ class ApiClient:
 
     def stop_session(self, session_uuid: str, ended_at: str) -> dict:
         return self._request("POST", f"sessions/{session_uuid}/stop", {"ended_at": ended_at})
+
+    # ------------------------------------------------------------------ door bonus
+    def door_opening_today(self) -> dict:
+        return self._request("GET", "door-openings/today")
+
+    def claim_door_opening(self) -> dict:
+        return self._request("POST", "door-openings/claim")
 
     def upload_screenshot(
         self,

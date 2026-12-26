@@ -18,6 +18,7 @@ APP_NAME = "Office Time Tracker"
 APP_VERSION = "1.0.0"
 
 ROOT_DIR = Path(__file__).resolve().parent
+ICON_PATH = ROOT_DIR / "assets" / "app.ico"
 
 def _data_dir() -> Path:
     override = os.environ.get("OTT_DATA_DIR")
@@ -45,14 +46,35 @@ WORK_WINDOWS: tuple[tuple[time, time], ...] = (
 
 BREAK_TYPES: dict[str, dict[str, object]] = {
     "asor": {"label": "Asor Namaz", "minutes": 20},
+    "johor": {"label": "Johor Namaz", "minutes": 20},
     "maghrib": {"label": "Maghrib Namaz", "minutes": 15},
+    "toilet": {"label": "Toilet Break", "minutes": 15},
 }
 
+# Both timers are measured from the last input. 0 disables that timer. When
+# both are enabled the stop timer has priority over the idle timer.
 IDLE_THRESHOLD_SECONDS = 5 * 60
+STOP_AFTER_SECONDS = 0
 SCREENSHOT_INTERVAL_SECONDS = 10 * 60
 SYNC_INTERVAL_SECONDS = 20
 SCREENSHOT_MAX_WIDTH = 1920
 SCREENSHOT_JPEG_QUALITY = 72
+
+
+def _poll_seconds(name: str, fallback: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return fallback
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return fallback
+    return max(1.0, value)
+
+
+# How often the desktop asks the server whether the office settings changed.
+# The admin panel writes are picked up within this many seconds.
+SETTINGS_POLL_SECONDS = _poll_seconds("OTT_SETTINGS_POLL_SECONDS", 2.0)
 
 
 @dataclass(frozen=True)
@@ -153,11 +175,25 @@ def _parse_window_time(value: object) -> time | None:
 
 
 def apply_schedule_payload(payload: dict | None, db: object | None = None) -> bool:
-    """Apply the schedule returned by the Laravel API to this process."""
+    """Apply the schedule returned by the Laravel API to this process.
+
+    Returns True when the applied values actually differ from the ones that
+    were active before, so callers can refresh anything that was rendered from
+    the old schedule.
+    """
     global WORK_WINDOWS, BREAK_TYPES, IDLE_THRESHOLD_SECONDS, SCREENSHOT_INTERVAL_SECONDS
+    global STOP_AFTER_SECONDS
 
     if not isinstance(payload, dict):
         return False
+
+    before = (
+        WORK_WINDOWS,
+        BREAK_TYPES,
+        IDLE_THRESHOLD_SECONDS,
+        STOP_AFTER_SECONDS,
+        SCREENSHOT_INTERVAL_SECONDS,
+    )
 
     windows: list[tuple[time, time]] = []
     raw_windows = payload.get("windows")
@@ -173,9 +209,16 @@ def apply_schedule_payload(payload: dict | None, db: object | None = None) -> bo
         WORK_WINDOWS = tuple(windows)
 
     try:
-        idle_minutes = int(payload.get("idle_threshold_minutes") or 0)
-        if idle_minutes > 0:
-            IDLE_THRESHOLD_SECONDS = idle_minutes * 60
+        idle_value = payload.get("idle_threshold_minutes")
+        if idle_value is not None:
+            IDLE_THRESHOLD_SECONDS = max(0, int(idle_value)) * 60
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        stop_value = payload.get("stop_after_minutes")
+        if stop_value is not None:
+            STOP_AFTER_SECONDS = max(0, int(stop_value)) * 60
     except (TypeError, ValueError):
         pass
 
@@ -188,8 +231,12 @@ def apply_schedule_payload(payload: dict | None, db: object | None = None) -> bo
 
     raw_breaks = payload.get("breaks")
     if isinstance(raw_breaks, dict):
-        breaks: dict[str, dict[str, object]] = {}
-        for key in ("asor", "maghrib"):
+        # Start from the current rules so a break type that an older server
+        # payload does not mention (for example toilet) is never dropped.
+        breaks: dict[str, dict[str, object]] = {
+            key: dict(value) for key, value in BREAK_TYPES.items()
+        }
+        for key in ("asor", "johor", "maghrib", "toilet"):
             item = raw_breaks.get(key)
             if not isinstance(item, dict):
                 continue
@@ -212,7 +259,15 @@ def apply_schedule_payload(payload: dict | None, db: object | None = None) -> bo
         except Exception:
             pass
 
-    return True
+    after = (
+        WORK_WINDOWS,
+        BREAK_TYPES,
+        IDLE_THRESHOLD_SECONDS,
+        STOP_AFTER_SECONDS,
+        SCREENSHOT_INTERVAL_SECONDS,
+    )
+
+    return before != after
 
 
 def load_saved_schedule(db: object) -> bool:
@@ -252,17 +307,24 @@ def day_bounds_utc(local_day: date) -> tuple[datetime, datetime]:
 
 
 def format_duration(seconds: float | int, clock: bool = False) -> str:
+    """Human readable duration.
+
+    Seconds are never silently dropped: 258 seconds is shown as "4m 18s" and
+    not as "4m", so the tracker and the web report always agree.
+    """
     total = max(0, int(seconds))
     if clock:
         hours, remainder = divmod(total, 3600)
         minutes, secs = divmod(remainder, 60)
         return f"{hours:02d}:{minutes:02d}:{secs:02d}"
     hours, remainder = divmod(total, 3600)
-    minutes = remainder // 60
+    minutes, secs = divmod(remainder, 60)
     if hours:
-        return f"{hours}h {minutes:02d}m"
+        text = f"{hours}h {minutes:02d}m"
+        return f"{text} {secs:02d}s" if secs else text
     if minutes:
-        return f"{minutes}m"
+        text = f"{minutes}m"
+        return f"{text} {secs:02d}s" if secs else text
     return f"{total}s"
 
 

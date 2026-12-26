@@ -14,8 +14,8 @@ return new class extends Migration
             $table->foreignId('work_session_id')->constrained()->cascadeOnDelete();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
             $table->string('type', 20);
-            $table->timestamp('started_at');
-            $table->timestamp('ended_at')->nullable();
+            $table->dateTime('started_at');
+            $table->dateTime('ended_at')->nullable();
             $table->unsignedInteger('duration_seconds')->default(0);
             $table->boolean('completed')->default(false);
             $table->timestamps();

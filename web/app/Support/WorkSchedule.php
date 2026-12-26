@@ -68,13 +68,53 @@ class WorkSchedule
         return [
             'asor' => [
                 'label' => (string) config('tracker.breaks.asor.label', 'Asor Namaz'),
-                'minutes' => (int) $setting->asor_namaz_minutes,
+                'minutes' => self::breakAllowanceMinutes('asor', $user, (int) $setting->asor_namaz_minutes),
+            ],
+            'johor' => [
+                'label' => (string) config('tracker.breaks.johor.label', 'Johor Namaz'),
+                'minutes' => self::breakAllowanceMinutes('johor', $user, (int) $setting->johor_namaz_minutes),
             ],
             'maghrib' => [
                 'label' => (string) config('tracker.breaks.maghrib.label', 'Maghrib Namaz'),
-                'minutes' => (int) $setting->maghrib_namaz_minutes,
+                'minutes' => self::breakAllowanceMinutes('maghrib', $user, (int) $setting->maghrib_namaz_minutes),
+            ],
+            'toilet' => [
+                'label' => (string) config('tracker.breaks.toilet.label', 'Toilet Break'),
+                'minutes' => self::breakAllowanceMinutes('toilet', $user, (int) $setting->toilet_minutes),
             ],
         ];
+    }
+
+    /**
+     * Break allowance for a staff member. A null per-user value means the
+     * global office setting applies.
+     */
+    private static function breakAllowanceMinutes(string $type, ?User $user, int $globalMinutes): int
+    {
+        $column = match ($type) {
+            'asor' => 'asor_namaz_minutes',
+            'johor' => 'johor_namaz_minutes',
+            'maghrib' => 'maghrib_namaz_minutes',
+            'toilet' => 'toilet_minutes',
+            default => null,
+        };
+
+        $minutes = $column !== null ? $user?->{$column} : null;
+
+        if ($minutes === null) {
+            $minutes = $globalMinutes;
+        }
+
+        return max(1, (int) $minutes);
+    }
+
+    public static function toiletMinutes(?User $user = null): int
+    {
+        return self::breakAllowanceMinutes(
+            'toilet',
+            $user,
+            (int) OfficeSetting::current()->toilet_minutes,
+        );
     }
 
     public static function breakMinutes(string $type, ?User $user = null): int
@@ -82,9 +122,34 @@ class WorkSchedule
         return (int) (self::breakRules($user)[$type]['minutes'] ?? 20);
     }
 
+    /**
+     * Minutes without input before time is recorded as idle. A null per-user
+     * value means the global office setting applies; 0 disables idle time.
+     */
     public static function idleThresholdMinutes(?User $user = null): int
     {
-        return (int) OfficeSetting::current()->idle_threshold_minutes;
+        $minutes = $user?->idle_threshold_minutes;
+
+        if ($minutes === null) {
+            $minutes = OfficeSetting::current()->idle_threshold_minutes;
+        }
+
+        return max(0, (int) $minutes);
+    }
+
+    /**
+     * Minutes without input before tracking stops. A null per-user value means
+     * the global setting applies; 0 disables the automatic stop.
+     */
+    public static function stopAfterMinutes(?User $user = null): int
+    {
+        $minutes = $user?->stop_after_minutes;
+
+        if ($minutes === null) {
+            $minutes = OfficeSetting::current()->stop_after_minutes;
+        }
+
+        return max(0, (int) $minutes);
     }
 
     public static function screenshotIntervalMinutes(?User $user = null): int
@@ -278,9 +343,57 @@ class WorkSchedule
             'timezone' => self::timezone(),
             'windows' => self::windows($user),
             'idle_threshold_minutes' => self::idleThresholdMinutes($user),
+            'stop_after_minutes' => self::stopAfterMinutes($user),
             'screenshot_interval_minutes' => self::screenshotIntervalMinutes($user),
             'breaks' => self::breakRules($user),
             'status' => self::status(null, $user),
+        ];
+    }
+
+    /**
+     * Fingerprint of every setting the desktop app has to know about.
+     *
+     * The value only changes when the global office settings or this user's own
+     * custom schedule change, which lets the desktop app ask the server "did
+     * anything change?" and get an instant answer.
+     */
+    public static function settingsVersion(?User $user = null): string
+    {
+        $setting = OfficeSetting::current();
+
+        $fingerprint = [
+            'timezone' => self::timezone(),
+            'windows' => self::normaliseWindows($setting->windows),
+            'idle_threshold_minutes' => (int) $setting->idle_threshold_minutes,
+            'stop_after_minutes' => (int) $setting->stop_after_minutes,
+            'screenshot_interval_minutes' => (int) $setting->screenshot_interval_minutes,
+            'asor_namaz_minutes' => (int) $setting->asor_namaz_minutes,
+            'johor_namaz_minutes' => (int) $setting->johor_namaz_minutes,
+            'maghrib_namaz_minutes' => (int) $setting->maghrib_namaz_minutes,
+            'toilet_minutes' => (int) $setting->toilet_minutes,
+            'total_time_mode' => (string) $setting->total_time_mode,
+            'office_windows' => $user?->office_windows,
+            'staff_idle_threshold_minutes' => $user?->idle_threshold_minutes,
+            'staff_stop_after_minutes' => $user?->stop_after_minutes,
+            'staff_asor_namaz_minutes' => $user?->asor_namaz_minutes,
+            'staff_johor_namaz_minutes' => $user?->johor_namaz_minutes,
+            'staff_maghrib_namaz_minutes' => $user?->maghrib_namaz_minutes,
+            'staff_toilet_minutes' => $user?->toilet_minutes,
+        ];
+
+        return substr(hash('sha256', (string) json_encode($fingerprint)), 0, 32);
+    }
+
+    /**
+     * Version + schedule payload used by the live settings endpoint.
+     *
+     * @return array{version: string, schedule: array<string, mixed>}
+     */
+    public static function settingsPayload(?User $user = null): array
+    {
+        return [
+            'version' => self::settingsVersion($user),
+            'schedule' => self::apiPayload($user),
         ];
     }
 

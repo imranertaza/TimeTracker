@@ -51,10 +51,12 @@ def install(main_script: str | Path) -> Path:
     script_path = Path(main_script).resolve()
     working_dir = script_path.parent
     python = pythonw_path()
+    icon = working_dir / "assets" / "app.ico"
     escaped_target = str(target).replace("'", "''")
     escaped_python = str(python).replace("'", "''")
     escaped_script = str(script_path).replace("'", "''")
     escaped_workdir = str(working_dir).replace("'", "''")
+    escaped_icon = str(icon).replace("'", "''")
     script = (
         "$ws = New-Object -ComObject WScript.Shell; "
         f"$sc = $ws.CreateShortcut('{escaped_target}'); "
@@ -63,6 +65,7 @@ def install(main_script: str | Path) -> Path:
         f"$sc.WorkingDirectory = '{escaped_workdir}'; "
         "$sc.WindowStyle = 1; "
         "$sc.Description = 'Office Time Tracker - Dhaka'; "
+        f"$sc.IconLocation = '{escaped_icon}'; "
         "$sc.Save()"
     )
     _powershell(script)
