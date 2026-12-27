@@ -624,6 +624,90 @@ def test_door_opening_api_calls() -> None:
     check("today uses the today endpoint", captured[1][:2], ("GET", "door-openings/today"))
 
 
+def test_auto_stop_events_are_recorded() -> None:
+    print("\n-- auto-stop alerts --")
+    db = Database()
+    engine = TrackingEngine(db)
+    now = utc_now()
+
+    class NoIdle:
+        def seconds(self):
+            return None
+
+    original_window_check = engine_module.is_within_work_window
+    original_idle = config_module.IDLE_THRESHOLD_SECONDS
+    original_stop = config_module.STOP_AFTER_SECONDS
+    engine_module.is_within_work_window = lambda at=None: True
+    engine._win_idle = NoIdle()
+    config_module.IDLE_THRESHOLD_SECONDS = 0
+    config_module.STOP_AFTER_SECONDS = 60
+
+    try:
+        # Inactivity timeout records an alert event with the saved totals.
+        db.create_session("alerts-inactivity", iso_utc(now), "test-pc")
+        with engine._lock:
+            engine.state = "running"
+            engine.session_uuid = "alerts-inactivity"
+            engine.started_at = now - timedelta(minutes=5)
+            engine.ended_at = None
+            engine.active_seconds = 0
+            engine.idle_seconds = 0
+            engine.away_seconds = 0
+            engine.break_seconds = 0
+            engine.away = False
+            engine._current_minute = minute_iso(now)
+            engine._minutes.clear()
+            engine._minutes[engine._current_minute] = engine._blank_minute()
+            engine._last_tick = time.monotonic() - 2
+            engine._last_tick_wall = now - timedelta(seconds=2)
+            engine._partial_second = 0.0
+            engine._last_input = now - timedelta(minutes=5)
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check("inactivity emits one alert event", len(events), 1)
+        check(
+            "inactivity alert reason",
+            events[0]["reason"] if events else None,
+            "Inactivity timeout",
+        )
+        check("alert event carries saved totals", "active_seconds" in (events[0] if events else {}), True)
+        check("alert events are consumed once", engine.consume_auto_stops(), [])
+
+        # Manual stop does not create an auto-stop alert.
+        check("session starts for manual stop", engine.start_session(), True)
+        engine.stop_session()
+        check("manual stop emits no alert", engine.consume_auto_stops(), [])
+
+        # Break allowance expiry records an alert event.
+        check("session starts for break test", engine.start_session(), True)
+        check("break starts", engine.start_break("toilet"), True)
+        with engine._lock:
+            engine.break_ends_at = utc_now() - timedelta(seconds=1)
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check(
+            "break expiry alert reason",
+            events[0]["reason"] if events else None,
+            "Break allowance ended",
+        )
+
+        # Office hours ending records an alert event.
+        check("session starts for office hours test", engine.start_session(), True)
+        engine_module.is_within_work_window = lambda at=None: False
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check(
+            "office hours alert reason",
+            events[0]["reason"] if events else None,
+            "Office hours ended",
+        )
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        config_module.IDLE_THRESHOLD_SECONDS = original_idle
+        config_module.STOP_AFTER_SECONDS = original_stop
+        db.close()
+
+
 if __name__ == "__main__":
     test_durations_keep_their_seconds()
     test_engine_counts_the_wall_clock()
@@ -636,6 +720,7 @@ if __name__ == "__main__":
     test_restart_recovers_away_time()
     test_sync_payload_includes_away_fields()
     test_idle_stops_and_active_resumes_on_input()
+    test_auto_stop_events_are_recorded()
     test_door_opening_api_calls()
 
     print()

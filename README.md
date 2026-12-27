@@ -20,6 +20,7 @@ Built for an office in **Dhaka, Bangladesh (Asia/Dhaka, UTC+6)**.
   - The admin can change the global windows or give any staff member a custom office time from the web panel.
   - Any number of windows can be added with **+ Add window** on the settings or staff form.
 - Automatically stops the session when the current office window closes.
+- **Auto-stop alert:** when tracking stops automatically (inactivity stop timer, office hours ending, or a break running past its allowance), the window/taskbar icon turns red, the taskbar button flashes, a sound plays, and a popup notice shows the reason with the saved totals. The icon returns to normal when a new session starts.
 - Counts **every keyboard press and mouse click** (counts only — no key content is stored).
 - Tracks the **wall clock exactly**: the seconds are split over the real minute boundaries, so the tracked total always matches the time the session was open.
 - Uses the Windows last-input timer to detect inactivity.

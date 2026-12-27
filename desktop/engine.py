@@ -93,6 +93,7 @@ class TrackingEngine:
         self.db = db
         self._lock = threading.RLock()
         self._messages: deque[str] = deque(maxlen=80)
+        self._auto_stops: list[dict] = []
 
         self.state = "idle"  # idle | running | on_break
         self.session_uuid: str | None = None
@@ -142,6 +143,33 @@ class TrackingEngine:
             messages = list(self._messages)
             self._messages.clear()
         return messages
+
+    def consume_auto_stops(self) -> list[dict]:
+        """Return and clear automatic stop events for the UI to announce."""
+        with self._lock:
+            events = list(self._auto_stops)
+            self._auto_stops.clear()
+        return events
+
+    def _record_auto_stop(
+        self,
+        reason: str,
+        now: datetime,
+        active_seconds: float = 0,
+        idle_seconds: float = 0,
+        away_seconds: float = 0,
+        break_seconds: float = 0,
+    ) -> None:
+        self._auto_stops.append(
+            {
+                "reason": reason,
+                "at": iso_utc(now),
+                "active_seconds": int(active_seconds),
+                "idle_seconds": int(idle_seconds),
+                "away_seconds": int(away_seconds),
+                "break_seconds": int(break_seconds),
+            }
+        )
 
     # ------------------------------------------------------------------ listeners
     def start_listeners(self) -> None:
@@ -244,7 +272,12 @@ class TrackingEngine:
             self.emit("Time tracking started. Dhaka office window is open.")
             return True
 
-    def stop_session(self, reason: str = "Stopped by staff", account: bool = True) -> None:
+    def stop_session(
+        self,
+        reason: str = "Stopped by staff",
+        account: bool = True,
+        auto: bool = False,
+    ) -> None:
         with self._lock:
             if self.state not in ("running", "on_break") or not self.session_uuid:
                 return
@@ -281,6 +314,15 @@ class TrackingEngine:
             self.away = False
             self._minutes.clear()
             self._current_minute = None
+            if auto:
+                self._record_auto_stop(
+                    reason,
+                    now,
+                    self.active_seconds,
+                    self.idle_seconds,
+                    self.away_seconds,
+                    self.break_seconds,
+                )
 
     def _stop_open_row(self, row) -> None:
         now = iso_utc(utc_now())
@@ -304,6 +346,7 @@ class TrackingEngine:
         if not started or to_local(started).date() != dhaka_now().date():
             self._stop_open_row(row)
             self.emit("A previous day's open session was closed.")
+            self._record_auto_stop("Previous day's open session closed", now)
             return False
 
         now = utc_now()
@@ -355,6 +398,14 @@ class TrackingEngine:
                 "A break ran past its allowance while the tracker was closed. "
                 "Tracking stays stopped."
             )
+            self._record_auto_stop(
+                "Break allowance ended",
+                now,
+                row["active_seconds"] or 0,
+                row["idle_seconds"] or 0,
+                row["away_seconds"] or 0,
+                total_break,
+            )
             return False
 
         recovering_away = bool(row["away"]) and active_break is None
@@ -389,6 +440,14 @@ class TrackingEngine:
             if not is_within_work_window(now):
                 self._stop_open_row(row)
                 self.emit("A previous open session was closed because office hours ended.")
+                self._record_auto_stop(
+                    "Office hours ended",
+                    now,
+                    row["active_seconds"] or 0,
+                    row["idle_seconds"] or 0,
+                    row["away_seconds"] or 0,
+                    row["break_seconds"] or 0,
+                )
                 return False
 
             if active_break is not None:
@@ -460,7 +519,7 @@ class TrackingEngine:
                 # The staff member came back after the allowance: stop tracking
                 # instead of resuming the session.
                 self._finish_break_locked(now, auto=True, resume=False)
-                self.stop_session("Break allowance ended")
+                self.stop_session("Break allowance ended", auto=True)
             else:
                 self._finish_break_locked(now, auto=False)
 
@@ -508,10 +567,10 @@ class TrackingEngine:
             if self.state == "on_break":
                 if self._break_is_overdue(now):
                     self._finish_break_locked(now, auto=True, resume=False)
-                    self.stop_session("Break allowance ended")
+                    self.stop_session("Break allowance ended", auto=True)
                     return
                 if not is_within_work_window(now):
-                    self.stop_session("Office hours ended")
+                    self.stop_session("Office hours ended", auto=True)
                 return
 
             if self.state != "running" or not self.session_uuid:
@@ -524,7 +583,7 @@ class TrackingEngine:
                     self._account_time(now, away_override=True)
                     self._flush_finished_minutes()
                     self._persist_current_locked(now, force=True)
-                self.stop_session("Office hours ended", account=False)
+                self.stop_session("Office hours ended", account=False, auto=True)
                 return
 
             # Away mode deliberately bypasses the inactivity stop timer. The
@@ -582,7 +641,7 @@ class TrackingEngine:
 
         self._account_time(cutoff, idle_override=self._idle_time_enabled(), away_override=False)
         self._flush_finished_minutes()
-        self.stop_session("Inactivity timeout", account=False)
+        self.stop_session("Inactivity timeout", account=False, auto=True)
 
     def _account_time(
         self,

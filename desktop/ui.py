@@ -12,6 +12,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 
 import autostart
+import alerts
 from api_client import ApiClient, ApiError
 from config import (
     APP_NAME,
@@ -782,6 +783,7 @@ class TrackerApp:
     # ------------------------------------------------------------------ actions
     def _start(self) -> None:
         if self.engine.start_session():
+            self._clear_auto_stop_alert()
             self.sync.trigger()
             self._append_log("Session started. Screenshot timer is running.")
         else:
@@ -1053,6 +1055,7 @@ class TrackerApp:
                 except Exception:
                     pass
             threading.Thread(target=worker, daemon=True).start()
+        self._clear_auto_stop_alert()
         if self._tick_job:
             try:
                 self.root.after_cancel(self._tick_job)
@@ -1062,11 +1065,39 @@ class TrackerApp:
         self._build_login("Signed out. Sign in to resume tracking.")
 
     # ------------------------------------------------------------------ refresh
+    def _clear_auto_stop_alert(self) -> None:
+        alerts.set_alert_icon(self.root, False)
+        popup = getattr(self.root, "_auto_stop_popup", None)
+        if popup is not None:
+            try:
+                popup.destroy()
+            except tk.TclError:
+                pass
+            self.root._auto_stop_popup = None
+
+    def _open_from_auto_stop(self) -> None:
+        alerts.bring_to_front(self.root)
+
+    def _handle_auto_stops(self) -> None:
+        for info in self.engine.consume_auto_stops():
+            reason = str(info.get("reason") or "Automatic stop")
+            alerts.set_alert_icon(self.root, True)
+            alerts.play_alert_sound(self.root)
+            alerts.flash_taskbar(self.root)
+            alerts.show_auto_stop_popup(
+                self.root, info, on_open=self._open_from_auto_stop
+            )
+            self.sync.trigger()
+            self._append_log(
+                f"Auto-stopped: {reason}. Taskbar icon changed to red and notice shown."
+            )
+
     def _tick_loop(self) -> None:
         if self.view != "main":
             return
         try:
             self.engine.tick()
+            self._handle_auto_stops()
             self._drain_settings()
             self._refresh_ui()
             self._drain_messages()
