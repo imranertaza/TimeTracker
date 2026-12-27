@@ -33,6 +33,7 @@ from config import (
 )
 from database import Database
 from engine import TrackingEngine
+from session_events import SessionEventListener
 from settings_watcher import SettingsWatcher
 from sync_service import SyncService
 
@@ -77,6 +78,12 @@ class TrackerApp:
         load_saved_schedule(self.db)
         self.engine = TrackingEngine(self.db)
         self.engine.start_listeners()
+        self._lock_stopped_tracking = False
+        self.session_events = SessionEventListener(
+            on_lock=self._on_workstation_lock,
+            on_unlock=self._on_workstation_unlock,
+        )
+        self.session_events.start()
         self.sync = SyncService(self.db, on_schedule_change=self._on_settings_changed)
         self.sync.start()
         self.settings = SettingsWatcher(self.db, on_change=self._on_settings_changed)
@@ -768,6 +775,17 @@ class TrackerApp:
         return tuple(parts)
 
     # ------------------------------------------------------------------ actions
+    def _on_workstation_lock(self) -> None:
+        if self.engine.stop_for_workstation_lock():
+            self._lock_stopped_tracking = True
+
+    def _on_workstation_unlock(self) -> None:
+        if self._lock_stopped_tracking:
+            self._lock_stopped_tracking = False
+            self.engine.emit(
+                "Computer unlocked. Tracking stays stopped; press Start tracking to continue this window session."
+            )
+
     def _start(self) -> None:
         if self.engine.start_session():
             self._clear_auto_stop_alert()
@@ -1362,6 +1380,7 @@ class TrackerApp:
                 return
             self.engine.stop_session("App closed")
             self.sync.trigger()
+        self.session_events.stop()
         self.engine.stop_listeners()
         self.sync.stop()
         self.settings.stop()

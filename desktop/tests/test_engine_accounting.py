@@ -775,6 +775,59 @@ def test_window_session_totals_continue_across_start_stop() -> None:
         db.close()
 
 
+def test_workstation_lock_stops_tracking() -> None:
+    print("\n-- workstation lock --")
+    saved_windows = config_module.WORK_WINDOWS
+    config_module.WORK_WINDOWS = (
+        (config_module.time(0, 0), config_module.time(23, 59)),
+    )
+    db = Database(Path(tempfile.mkdtemp(prefix="ott-lock-test-")) / "tracker.db")
+    engine = TrackingEngine(db)
+    original_window_check = engine_module.is_within_work_window
+    engine_module.is_within_work_window = lambda at=None: True
+
+    class NoIdle:
+        def seconds(self):
+            return None
+
+    engine._win_idle = NoIdle()
+    try:
+        check("session starts before lock", engine.start_session(), True)
+        with engine._lock:
+            engine.active_seconds = 45
+            engine.idle_seconds = 10
+        check("lock stops active session", engine.stop_for_workstation_lock(), True)
+        snap = engine.snapshot()
+        check("tracking is stopped after lock", snap["state"], "idle")
+        check("no live session after lock", snap["session_uuid"], None)
+        check("no open session row after lock", db.get_open_session(), None)
+        events = engine.consume_auto_stops()
+        check("lock emits one alert event", len(events), 1)
+        check("lock alert reason", events[0]["reason"] if events else None, "Computer locked")
+        check("saved active total includes time before lock", events[0]["active_seconds"] >= 45 if events else False, True)
+        check("second lock while idle does nothing", engine.stop_for_workstation_lock(), False)
+        check("no extra alert when already idle", engine.consume_auto_stops(), [])
+
+        check("new session starts after unlock and Start", engine.start_session(), True)
+        snap = engine.snapshot()
+        check("window active continues after lock restart", snap["window_active_seconds"] >= 45, True)
+        check("window idle continues after lock restart", snap["window_idle_seconds"] >= 10, True)
+
+        engine.set_away(True)
+        check("lock stops away session too", engine.stop_for_workstation_lock(), True)
+        snap = engine.snapshot()
+        check("away mode cleared after lock stop", snap["away"], False)
+        check("away lock alert reason", (engine.consume_auto_stops() or [{}])[0].get("reason"), "Computer locked")
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        config_module.WORK_WINDOWS = saved_windows
+        try:
+            engine.stop_session("test cleanup")
+        except Exception:
+            pass
+        db.close()
+
+
 if __name__ == "__main__":
     test_durations_keep_their_seconds()
     test_engine_counts_the_wall_clock()
@@ -789,6 +842,7 @@ if __name__ == "__main__":
     test_idle_stops_and_active_resumes_on_input()
     test_auto_stop_events_are_recorded()
     test_window_session_totals_continue_across_start_stop()
+    test_workstation_lock_stops_tracking()
     test_door_opening_api_calls()
 
     print()

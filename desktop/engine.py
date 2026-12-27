@@ -325,6 +325,20 @@ class TrackingEngine:
                     self.break_seconds,
                 )
 
+    def stop_for_workstation_lock(self) -> bool:
+        """Stop tracking immediately when Windows locks the PC.
+
+        Locking (manual Win+L or automatic lock) must not wait for the
+        inactivity stop timer. The session stays stopped after unlocking so
+        the staff member presses Start again, while window-session totals
+        continue from the saved sessions.
+        """
+        with self._lock:
+            if self.state not in ("running", "on_break") or not self.session_uuid:
+                return False
+            self.stop_session("Computer locked", auto=True)
+            return True
+
     def _stop_open_row(self, row) -> None:
         now = iso_utc(utc_now())
         self.db.update_session(

@@ -38,6 +38,7 @@ REASON_TITLES = {
     "Inactivity timeout": "Auto-stopped: inactivity timeout",
     "Office hours ended": "Auto-stopped: office hours ended",
     "Break allowance ended": "Auto-stopped: break allowance ended",
+    "Computer locked": "Auto-stopped: computer locked",
     "Previous day's open session closed": "Auto-stopped: previous day's session closed",
 }
 
@@ -45,6 +46,7 @@ REASON_DETAILS = {
     "Inactivity timeout": "No keyboard or mouse activity was detected before the stop timer.",
     "Office hours ended": "The office work window has closed, so tracking was stopped.",
     "Break allowance ended": "The break ran past its allowed time, so tracking was stopped.",
+    "Computer locked": "The computer was locked, so tracking was stopped. Unlock and press Start tracking to continue.",
     "Previous day's open session closed": "A session left open from a previous day was closed.",
 }
 
