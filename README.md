@@ -71,6 +71,8 @@ D:\python_software\scripts\start_demo.bat
 
 This starts the local Laravel server at `http://127.0.0.1:8000` and opens the Python tracker.
 
+The web panel stores its data in **MySQL** (database `office_tracker` on `127.0.0.1:3306`; XAMPP's default `root` user with no password). `start_demo.bat` starts MySQL automatically when it is not already running. The connection settings live in `web/.env`.
+
 ### Demo accounts
 
 | Role | Email | Password |
@@ -88,7 +90,7 @@ This starts the local Laravel server at `http://127.0.0.1:8000` and opens the Py
 powershell -ExecutionPolicy Bypass -File D:\python_software\scripts\setup_windows.ps1
 ```
 
-The setup script installs Python packages, Laravel dependencies, prepares the database and installs Windows auto-start.
+The setup script installs Python packages and Laravel dependencies, creates the MySQL database, runs the migrations and installs Windows auto-start.
 
 To install auto-start without the local web server (recommended when Laravel is hosted on a central server):
 
@@ -112,7 +114,7 @@ For a real office, run Laravel on **one central server** and install only the Py
 Staff Windows PCs                     Office server / NAS
 ┌─────────────────────┐               ┌──────────────────────────┐
 │ Python tracker      │  HTTPS/API    │ Laravel 11 web panel     │
-│ SQLite offline queue│ ────────────► │ MySQL / SQLite database  │
+│ SQLite offline queue│ ────────────► │ MySQL database           │
 │ Screenshots + time  │               │ Admin + staff dashboards │
 └─────────────────────┘               └──────────────────────────┘
 ```
@@ -413,6 +415,18 @@ Desktop logs:
 
 ```
 %LOCALAPPDATA%\OfficeTimeTracker\tracker.log
+```
+
+Web database (MySQL):
+
+```bat
+C:\xampp\mysql\bin\mysql.exe -u root office_tracker
+```
+
+Back up the web database:
+
+```bat
+C:\xampp\mysql\bin\mysqldump.exe -u root office_tracker > office_tracker.sql
 ```
 
 Local tracker database:

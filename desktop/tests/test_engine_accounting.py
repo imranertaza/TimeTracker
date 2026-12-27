@@ -487,6 +487,126 @@ def test_sync_payload_includes_away_fields() -> None:
     )
 
 
+def test_idle_stops_and_active_resumes_on_input() -> None:
+    print("\n-- idle / active switching --")
+    from types import SimpleNamespace
+
+    db = Database()
+    engine = TrackingEngine(db)
+    start = datetime(2026, 11, 11, 4, 0, 0, tzinfo=timezone.utc)
+
+    class Clock:
+        def __init__(self):
+            self.t = start
+            self.mono = 1000.0
+
+        def utc_now(self):
+            return self.t
+
+        def monotonic(self):
+            return self.mono
+
+        def advance(self, seconds: float) -> None:
+            self.t = self.t + timedelta(seconds=seconds)
+            self.mono += seconds
+
+    clock = Clock()
+
+    class StubWindowsIdle:
+        """Simulates the OS last-input timer resetting on a real click/key."""
+
+        def __init__(self):
+            self.last_input = start
+
+        def seconds(self):
+            return max(0.0, (clock.t - self.last_input).total_seconds())
+
+        def press(self):
+            self.last_input = clock.t
+
+    original_window_check = engine_module.is_within_work_window
+    original_now = engine_module.utc_now
+    original_time = engine_module.time
+    original_idle = config_module.IDLE_THRESHOLD_SECONDS
+    original_stop = config_module.STOP_AFTER_SECONDS
+    engine_module.is_within_work_window = lambda at=None: True
+    engine_module.utc_now = clock.utc_now
+    engine_module.time = SimpleNamespace(monotonic=clock.monotonic)
+    engine._win_idle = StubWindowsIdle()
+    config_module.IDLE_THRESHOLD_SECONDS = 2
+    config_module.STOP_AFTER_SECONDS = 0
+
+    try:
+        db.create_session("idle-toggle", iso_utc(start), "test-pc")
+        with engine._lock:
+            engine.state = "running"
+            engine.session_uuid = "idle-toggle"
+            engine.started_at = start
+            engine.ended_at = None
+            engine.active_seconds = 0
+            engine.idle_seconds = 0
+            engine.away_seconds = 0
+            engine.break_seconds = 0
+            engine._current_minute = minute_iso(start)
+            engine._minutes.clear()
+            engine._minutes[engine._current_minute] = engine._blank_minute()
+            engine._last_tick = clock.mono
+            engine._last_tick_wall = start
+            engine._partial_second = 0.0
+            engine._last_input = start
+            engine.next_screenshot_at = None
+
+        # 2s active, then 2s idle.
+        for _ in range(4):
+            clock.advance(1)
+            engine.tick()
+        check("active starts", engine.active_seconds, 2)
+        check("idle starts after threshold", engine.idle_seconds, 2)
+        check("snapshot reports idle", engine.snapshot()["is_idle"], True)
+
+        # OS-level input with no pynput hook callback must end idle.
+        clock.advance(1)
+        engine._win_idle.press()
+        engine.tick()
+        active_before = engine.active_seconds
+        idle_before = engine.idle_seconds
+        check("input ends idle in snapshot", engine.snapshot()["is_idle"], False)
+        clock.advance(1)
+        engine.tick()
+        check("active time resumes after input", engine.active_seconds, active_before + 1)
+        check("idle time stops after input", engine.idle_seconds, idle_before)
+
+        # Stay active for one more second, then go idle again.
+        clock.advance(1)
+        engine.tick()
+        active_peak = engine.active_seconds
+        idle_peak = engine.idle_seconds
+        clock.advance(1)
+        engine.tick()
+        clock.advance(1)
+        engine.tick()
+        check("active time stops when idle again", engine.active_seconds, active_peak)
+        check("idle time resumes after threshold", engine.idle_seconds, idle_peak + 2)
+
+        # A hook key press also switches idle back to active.
+        clock.advance(1)
+        engine.record_key()
+        idle_before_key = engine.idle_seconds
+        active_before_key = engine.active_seconds
+        clock.advance(1)
+        engine.tick()
+        check("keypress stops idle", engine.idle_seconds, idle_before_key)
+        check("keypress restarts active", engine.active_seconds, active_before_key + 1)
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        engine_module.utc_now = original_now
+        engine_module.time = original_time
+        config_module.IDLE_THRESHOLD_SECONDS = original_idle
+        config_module.STOP_AFTER_SECONDS = original_stop
+        engine.stop_session("test cleanup")
+        db.close()
+
+
 def test_door_opening_api_calls() -> None:
     print("\n-- door-open api --")
     captured: list[tuple] = []
@@ -515,6 +635,7 @@ if __name__ == "__main__":
     test_away_mode_bypasses_inactivity_stop()
     test_restart_recovers_away_time()
     test_sync_payload_includes_away_fields()
+    test_idle_stops_and_active_resumes_on_input()
     test_door_opening_api_calls()
 
     print()

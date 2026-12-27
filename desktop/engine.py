@@ -188,6 +188,14 @@ class TrackingEngine:
     def _record_event(self, field: str) -> None:
         now = utc_now()
         with self._lock:
+            if self.state == "running" and self.session_uuid and not self.away:
+                # Close the idleness segment at the exact input moment before
+                # resetting the idle timer. Activity has resumed right now, so
+                # the time before this input is billed as idle if we were
+                # already past the idle threshold and the time after it will
+                # be billed as active.
+                was_idle = self._is_idle_at(now)
+                self._account_time(now, idle_override=was_idle)
             self._last_input = now
             if self.state != "running" or not self.session_uuid:
                 return
@@ -619,22 +627,26 @@ class TrackingEngine:
             return
         self._partial_second -= whole
 
+        previous_anchor = self._last_input
+        new_anchor = previous_anchor
         if idle_override is None:
-            idle = (
-                self._idle_time_enabled()
-                and self._idle_age(now) > config.IDLE_THRESHOLD_SECONDS
-            )
-        else:
-            idle = idle_override
-        cursor = wall_start.replace(microsecond=0)
-        remaining = whole
+            # Keep the last-input anchor in step with the OS timer. A real
+            # click/keypress resets it even when the pynput hook missed the
+            # event, so idle stops and active time starts again.
+            new_anchor = self._sync_last_input(now)
 
-        while remaining > 0:
-            bucket = minute_iso(cursor)
-            take = min(remaining, 60 - cursor.second)
-            self._add_to_bucket(bucket, take, idle)
-            remaining -= take
-            cursor = cursor + timedelta(seconds=take)
+        cursor = wall_start.replace(microsecond=0)
+        for _ in range(whole):
+            bucket_end = cursor + timedelta(seconds=1)
+            if idle_override is not None:
+                idle = idle_override
+            else:
+                # Seconds before a newly detected input use the old input
+                # anchor; seconds at/after it are active again.
+                anchor = new_anchor if bucket_end > new_anchor else previous_anchor
+                idle = self._is_idle_at(bucket_end, anchor)
+            self._add_to_bucket(minute_iso(cursor), 1, idle)
+            cursor = bucket_end
 
     def _account_away_time(self, now: datetime) -> None:
         """Bill the wall-clock gap as away time, counting only office seconds."""
@@ -698,11 +710,35 @@ class TrackingEngine:
         }
 
     def _idle_age(self, now: datetime) -> float:
-        hook_age = max(0.0, (now - self._last_input).total_seconds())
+        """Seconds since the last real input.
+
+        The OS last-input timer is authoritative when available because it
+        resets on every mouse/keyboard event. The hook timestamp is only a
+        fallback; taking the larger of the two would pin the age forever when
+        the pynput hook is unavailable or misses an event.
+        """
         windows_age = self._win_idle.seconds()
-        if windows_age is None:
-            return hook_age
-        return max(hook_age, windows_age)
+        if windows_age is not None:
+            return max(0.0, windows_age)
+        return max(0.0, (now - self._last_input).total_seconds())
+
+    def _sync_last_input(self, now: datetime) -> datetime:
+        """Move the input anchor forward when the OS timer reports new input."""
+        windows_age = self._win_idle.seconds()
+        if windows_age is not None:
+            detected = now - timedelta(seconds=max(0.0, windows_age))
+            if detected > now:
+                detected = now
+            if detected > self._last_input:
+                self._last_input = detected
+        return self._last_input
+
+    def _is_idle_at(self, moment: datetime, anchor: datetime | None = None) -> bool:
+        """Whether ``moment`` falls after the idle threshold past ``anchor``."""
+        if not self._idle_time_enabled():
+            return False
+        last_input = self._last_input if anchor is None else anchor
+        return (moment - last_input).total_seconds() > config.IDLE_THRESHOLD_SECONDS
 
     def set_away(self, away: bool) -> bool:
         """Turn away mode on/off for the active session.

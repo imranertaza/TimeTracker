@@ -246,22 +246,21 @@ class TrackerApp:
         self.login_password.pack(fill="x", ipady=8, pady=(0, 14))
 
         tk.Label(panel, text="SERVER API URL", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 5))
-        self.login_api = tk.Entry(panel, bg="#ffffff", fg=TEXT, insertbackground=TEXT, relief="solid", bd=1, font=(FONT, 9), highlightthickness=0)
-        self.login_api.pack(fill="x", ipady=7, pady=(0, 18))
-        self.login_api.insert(0, self.api_url)
+        tk.Label(
+            panel,
+            text=self.api_url,
+            bg=SURFACE,
+            fg=TEXT,
+            font=(FONT, 9),
+            anchor="w",
+            justify="left",
+            wraplength=340,
+        ).pack(fill="x", pady=(0, 18))
 
         self.login_button = self._button(panel, "Sign in & open tracker", self._do_login, bg=GREEN, pady=11)
         self.login_button.pack(fill="x")
 
-        tk.Label(
-            panel,
-            text="Demo staff: staff@officetracker.test  /  Staff@12345",
-            bg=SURFACE,
-            fg=MUTED,
-            font=(FONT, 8),
-            anchor="w",
-        ).pack(fill="x", pady=(16, 0))
-        tk.Label(panel, text="Desktop app v" + APP_VERSION + " · Windows startup ready", bg=SURFACE, fg="#9aa9a1", font=(FONT, 7), anchor="w").pack(fill="x", pady=(4, 0))
+        tk.Label(panel, text="Desktop app v" + APP_VERSION + " · Windows startup ready", bg=SURFACE, fg="#9aa9a1", font=(FONT, 7), anchor="w").pack(fill="x", pady=(16, 0))
 
         self.login_password.bind("<Return>", lambda _e: self._do_login())
         self.login_email.focus_set()
@@ -292,7 +291,7 @@ class TrackerApp:
             return
         email = self.login_email.get().strip()
         password = self.login_password.get()
-        api_url = self.login_api.get().strip() or DEFAULT_API_URL
+        api_url = (self.api_url or DEFAULT_API_URL).strip() or DEFAULT_API_URL
         if not email or not password:
             self._show_login_error("Email and password are required.")
             return
