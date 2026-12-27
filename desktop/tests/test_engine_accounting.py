@@ -708,6 +708,73 @@ def test_auto_stop_events_are_recorded() -> None:
         db.close()
 
 
+def test_window_session_totals_continue_across_start_stop() -> None:
+    print("\n-- window session totals --")
+    saved_windows = config_module.WORK_WINDOWS
+    config_module.WORK_WINDOWS = (
+        (config_module.time(9, 0), config_module.time(13, 15)),
+        (config_module.time(14, 15), config_module.time(18, 30)),
+    )
+    try:
+        morning = datetime(2026, 12, 27, 11, 0, tzinfo=config_module.DHAKA_TZ)
+        between = datetime(2026, 12, 27, 13, 45, tzinfo=config_module.DHAKA_TZ)
+        afternoon = datetime(2026, 12, 27, 15, 0, tzinfo=config_module.DHAKA_TZ)
+        before = datetime(2026, 12, 27, 8, 0, tzinfo=config_module.DHAKA_TZ)
+        w_start, w_end = config_module.window_session_bounds(morning)
+        check("morning window bounds", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (9, 0, 13, 15))
+        w_start, w_end = config_module.window_session_bounds(between)
+        check("between windows keeps last window", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (9, 0, 13, 15))
+        w_start, w_end = config_module.window_session_bounds(afternoon)
+        check("afternoon window bounds", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (14, 15, 18, 30))
+        w_start, w_end = config_module.window_session_bounds(before)
+        check("before first window uses first window", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (9, 0, 13, 15))
+    finally:
+        config_module.WORK_WINDOWS = saved_windows
+
+    db = Database(Path(tempfile.mkdtemp(prefix="ott-window-test-")) / "tracker.db")
+    engine = TrackingEngine(db)
+    original_window_check = engine_module.is_within_work_window
+    engine_module.is_within_work_window = lambda at=None: True
+    try:
+        start, _end = config_module.window_session_bounds()
+        db.create_session("window-prior", iso_utc(start + timedelta(seconds=60)), "test-pc")
+        db.update_session(
+            "window-prior",
+            status="stopped",
+            ended_at=iso_utc(start + timedelta(minutes=5)),
+            active_seconds=120,
+            idle_seconds=45,
+            away_seconds=10,
+            break_seconds=20,
+        )
+
+        snap = engine.snapshot()
+        check("window prior active is shown while stopped", snap["window_active_seconds"], 120)
+        check("window prior idle is shown while stopped", snap["window_idle_seconds"], 45)
+
+        check("new session starts inside the same window", engine.start_session(), True)
+        with engine._lock:
+            engine.active_seconds = 30
+            engine.idle_seconds = 15
+        snap = engine.snapshot()
+        check("window active continues across restart", snap["window_active_seconds"], 150)
+        check("window idle continues across restart", snap["window_idle_seconds"], 60)
+        check("current session active stays separate", snap["active_seconds"], 30)
+        check("current session idle stays separate", snap["idle_seconds"], 15)
+
+        engine.stop_session("test cleanup", account=False)
+        snap = engine.snapshot()
+        check("window totals stay after stop", snap["window_active_seconds"], 150)
+        check("window idle stays after stop", snap["window_idle_seconds"], 60)
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        try:
+            engine.stop_session("test cleanup")
+        except Exception:
+            pass
+        db.close()
+
+
 if __name__ == "__main__":
     test_durations_keep_their_seconds()
     test_engine_counts_the_wall_clock()
@@ -721,6 +788,7 @@ if __name__ == "__main__":
     test_sync_payload_includes_away_fields()
     test_idle_stops_and_active_resumes_on_input()
     test_auto_stop_events_are_recorded()
+    test_window_session_totals_continue_across_start_stop()
     test_door_opening_api_calls()
 
     print()

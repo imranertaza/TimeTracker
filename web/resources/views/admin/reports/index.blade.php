@@ -211,8 +211,8 @@
         <div class="card">
             <div class="card-head">
                 <div>
-                    <h3 class="card-title">Session breakdown · {{ $selectedUser->name }}</h3>
-                    <div class="card-subtitle">Every desktop tracking session for this date</div>
+                    <h3 class="card-title">Window session breakdown · {{ $selectedUser->name }}</h3>
+                    <div class="card-subtitle">Every desktop window session for this date</div>
                 </div>
             </div>
             <div class="table-wrap">
@@ -239,7 +239,7 @@
                             <td class="text-right"><a class="button button-secondary button-sm" href="{{ route('sessions.show', $session) }}">Details</a></td>
                         </tr>
                     @empty
-                        <tr><td colspan="11"><div class="empty">No sessions recorded.</div></td></tr>
+                        <tr><td colspan="11"><div class="empty">No window sessions recorded.</div></td></tr>
                     @endforelse
                     </tbody>
                 </table>

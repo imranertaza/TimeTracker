@@ -244,19 +244,7 @@ class TrackerApp:
 
         tk.Label(panel, text="PASSWORD", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 5))
         self.login_password = tk.Entry(panel, show="•", bg="#ffffff", fg=TEXT, insertbackground=TEXT, relief="solid", bd=1, font=(FONT, 10), highlightthickness=0)
-        self.login_password.pack(fill="x", ipady=8, pady=(0, 14))
-
-        tk.Label(panel, text="SERVER API URL", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 5))
-        tk.Label(
-            panel,
-            text=self.api_url,
-            bg=SURFACE,
-            fg=TEXT,
-            font=(FONT, 9),
-            anchor="w",
-            justify="left",
-            wraplength=340,
-        ).pack(fill="x", pady=(0, 18))
+        self.login_password.pack(fill="x", ipady=8, pady=(0, 18))
 
         self.login_button = self._button(panel, "Sign in & open tracker", self._do_login, bg=GREEN, pady=11)
         self.login_button.pack(fill="x")
@@ -442,7 +430,8 @@ class TrackerApp:
         session.pack(fill="x")
         head = tk.Frame(session, bg=SURFACE)
         head.pack(fill="x", padx=24, pady=(20, 0))
-        tk.Label(head, text="CURRENT SESSION", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold")).pack(side="left")
+        self.session_heading = tk.Label(head, text="WINDOW SESSION", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"))
+        self.session_heading.pack(side="left")
         self.status_pill = tk.Label(head, text="NOT TRACKING", bg="#eef2ef", fg=MUTED, font=(FONT, 8, "bold"), padx=9, pady=4)
         self.status_pill.pack(side="right")
         self.session_status = tk.Label(session, text="Ready to start", bg=SURFACE, fg=TEXT, font=(FONT, 17, "bold"), anchor="w")
@@ -530,8 +519,6 @@ class TrackerApp:
         metrics_head = tk.Frame(right_col, bg=BG)
         metrics_head.pack(fill="x", pady=(0, 8))
         tk.Label(metrics_head, text="LIVE METRICS", bg=BG, fg=MUTED, font=(FONT, 8, "bold")).pack(side="left")
-        self.shot_hint = tk.Label(metrics_head, text="", bg=BG, fg=MUTED, font=(FONT, 8))
-        self.shot_hint.pack(side="right")
 
         metrics = tk.Frame(right_col, bg=BG)
         metrics.pack(fill="x")
@@ -669,7 +656,7 @@ class TrackerApp:
 
     def _rule_texts(self) -> list[str]:
         texts = [
-            f"Window {index + 1} · {start.strftime('%H:%M')} – {end.strftime('%H:%M')}"
+            f"Window {index + 1} · {start.strftime('%I:%M %p').lstrip('0')} – {end.strftime('%I:%M %p').lstrip('0')}"
             for index, (start, end) in enumerate(config.WORK_WINDOWS)
         ]
         texts.append(f"Inactivity · {self._inactivity_rule_text()}")
@@ -690,14 +677,14 @@ class TrackerApp:
 
     def _metric_note_text(self, key: str) -> str:
         if config.IDLE_THRESHOLD_SECONDS > 0:
-            idle_note = f"After {config.IDLE_THRESHOLD_SECONDS // 60} min no input"
+            idle_note = f"Window total · idle after {config.IDLE_THRESHOLD_SECONDS // 60} min no input"
         else:
             idle_note = "Idle tracking disabled"
         return {
-            "active": "Productive time",
+            "active": "Window session total",
             "idle": idle_note,
-            "away": "Working without this PC",
-            "namaz": "Namaz + toilet",
+            "away": "Window session total",
+            "namaz": "Window break total",
             "screens": f"Every {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes",
             "keys": "This session",
             "clicks": "This session",
@@ -1117,9 +1104,23 @@ class TrackerApp:
         snap = self.engine.snapshot()
         state = snap["state"]
         schedule = snap["schedule"]
-        # The big timer counts up during a session, but counts down while on a
-        # break so it is obvious that active time is paused.
-        display_seconds = snap["elapsed"]
+        window_active = snap.get("window_active_seconds", snap["active_seconds"])
+        window_idle = snap.get("window_idle_seconds", snap["idle_seconds"])
+        window_away = snap.get("window_away_seconds", snap["away_seconds"])
+        window_break = snap.get("window_break_seconds", snap["break_seconds"])
+        window_elapsed = snap.get("window_elapsed", snap["elapsed"])
+        window_start = snap.get("window_start")
+        window_end = snap.get("window_end")
+        if window_start and window_end:
+            self.session_heading.configure(
+                text=(
+                    f"WINDOW SESSION · {format_local(window_start, '%I:%M %p').lstrip('0')} – "
+                    f"{format_local(window_end, '%I:%M %p').lstrip('0')}"
+                )
+            )
+        # The big timer counts up during a window session (continuing across
+        # Start/Stop), but counts down while on a break.
+        display_seconds = window_elapsed
         self.top_clock.configure(text=format_clock())
 
         if schedule.is_open:
@@ -1189,8 +1190,13 @@ class TrackerApp:
         else:
             status_text = "NOT TRACKING"
             status_bg, status_fg = "#eef2ef", MUTED
-            session_text = "Ready to start" if schedule.is_open else "Outside office hours"
-            hint = "Click Start tracking during an allowed window." if schedule.is_open else schedule.label
+            display_seconds = window_elapsed
+            if schedule.is_open and window_elapsed > 0:
+                session_text = "Window session paused · Start continues the totals"
+                hint = "Click Start tracking to continue this window session. Active and idle totals do not reset."
+            else:
+                session_text = "Ready to start" if schedule.is_open else "Outside office hours"
+                hint = "Click Start tracking during an allowed window." if schedule.is_open else schedule.label
             hint_fg = MUTED
             self.timer_label.configure(fg="#9aa9a1")
 
@@ -1199,10 +1205,10 @@ class TrackerApp:
         self.timer_label.configure(text=format_duration(display_seconds, clock=True))
         self.session_sub.configure(
             text=(
-                f"Active {format_duration(snap['active_seconds'], True)}   ·   "
-                f"Idle {format_duration(snap['idle_seconds'], True)}   ·   "
-                f"Away {format_duration(snap['away_seconds'], True)}   ·   "
-                f"Break {format_duration(snap['break_seconds'], True)}"
+                f"Active {format_duration(window_active, True)}   ·   "
+                f"Idle {format_duration(window_idle, True)}   ·   "
+                f"Away {format_duration(window_away, True)}   ·   "
+                f"Break {format_duration(window_break, True)}"
             )
         )
         self.idle_hint.configure(text=hint, fg=hint_fg)
@@ -1220,10 +1226,10 @@ class TrackerApp:
             button.configure(state="normal" if state == "running" and not snap["away"] else "disabled")
         self.end_break_button.configure(state="normal" if state == "on_break" else "disabled")
 
-        self.metric_vars["active"].set(format_duration(snap["active_seconds"], True))
-        self.metric_vars["idle"].set(format_duration(snap["idle_seconds"], True))
-        self.metric_vars["away"].set(format_duration(snap["away_seconds"], True))
-        self.metric_vars["namaz"].set(format_duration(snap["break_seconds"], True))
+        self.metric_vars["active"].set(format_duration(window_active, True))
+        self.metric_vars["idle"].set(format_duration(window_idle, True))
+        self.metric_vars["away"].set(format_duration(window_away, True))
+        self.metric_vars["namaz"].set(format_duration(window_break, True))
         self.metric_vars["screens"].set(str(snap["screenshot_count"]))
         session_uuid = self.engine.session_uuid
         keys = clicks = 0
@@ -1233,16 +1239,6 @@ class TrackerApp:
             clicks = sum(int(row["clicks"]) for row in rows)
         self.metric_vars["keys"].set(f"{keys:,}")
         self.metric_vars["clicks"].set(f"{clicks:,}")
-
-        if state == "running" and snap["away"]:
-            self.shot_hint.configure(text="Screenshots paused in away mode")
-        elif state == "running" and snap["next_screenshot_at"]:
-            remaining = max(0, int((snap["next_screenshot_at"] - datetime.now(snap["next_screenshot_at"].tzinfo)).total_seconds()))
-            self.shot_hint.configure(text=f"Next screenshot in {format_duration(remaining)}")
-        elif state == "on_break":
-            self.shot_hint.configure(text="Screenshots paused")
-        else:
-            self.shot_hint.configure(text="Screenshots paused")
 
         today = self.db.today_summary(dhaka_now().date())
         today_breaks = self.db.today_break_totals(dhaka_now().date())

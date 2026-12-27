@@ -24,6 +24,7 @@ from config import (
     schedule_status,
     to_local,
     utc_now,
+    window_session_bounds,
 )
 from database import Database
 
@@ -949,6 +950,35 @@ class TrackingEngine:
                 else 0
             )
             idle_age = self._idle_age(now) if self.state == "running" else 0
+
+            window_start, window_end = window_session_bounds(now)
+            current_open = self.state in ("running", "on_break") and bool(self.session_uuid)
+            try:
+                base = self.db.window_summary(
+                    window_start,
+                    window_end,
+                    exclude_uuid=self.session_uuid if current_open else None,
+                )
+            except Exception:  # pragma: no cover - keep the UI alive on a DB hiccup
+                log.exception("Could not load window session totals")
+                base = {
+                    "active_seconds": 0,
+                    "idle_seconds": 0,
+                    "away_seconds": 0,
+                    "break_seconds": 0,
+                }
+            if current_open:
+                window_active = int(base["active_seconds"]) + int(self.active_seconds)
+                window_idle = int(base["idle_seconds"]) + int(self.idle_seconds)
+                window_away = int(base["away_seconds"]) + int(self.away_seconds)
+                window_break = int(base["break_seconds"]) + int(self.break_seconds)
+            else:
+                window_active = int(base["active_seconds"])
+                window_idle = int(base["idle_seconds"])
+                window_away = int(base["away_seconds"])
+                window_break = int(base["break_seconds"])
+            window_elapsed = window_active + window_idle + window_away
+
             return {
                 "state": self.state,
                 "session_uuid": self.session_uuid,
@@ -958,6 +988,13 @@ class TrackingEngine:
                 "idle_seconds": self.idle_seconds,
                 "away_seconds": self.away_seconds,
                 "break_seconds": self.break_seconds,
+                "window_start": window_start,
+                "window_end": window_end,
+                "window_elapsed": window_elapsed,
+                "window_active_seconds": window_active,
+                "window_idle_seconds": window_idle,
+                "window_away_seconds": window_away,
+                "window_break_seconds": window_break,
                 "away": self.away,
                 "idle_age": idle_age,
                 "is_idle": (

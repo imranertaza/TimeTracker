@@ -81,7 +81,7 @@
             <div class="card-head">
                 <div>
                     <h3 class="card-title">Staff timesheet</h3>
-                    <div class="card-subtitle">{{ $team->count() }} active staff · click a row to inspect sessions</div>
+                    <div class="card-subtitle">{{ $team->count() }} active staff · click a row to inspect window sessions</div>
                 </div>
                 <div class="toolbar">
                     @if(auth()->user()->hasPermission('manual_time.view_all'))
@@ -148,7 +148,7 @@
                             @elseif($lastSession)
                                 <span class="tiny muted">Restricted</span>
                             @else
-                                <span class="tiny muted">No session</span>
+                                <span class="tiny muted">No window session</span>
                             @endif
                         </td>
                     </tr>
@@ -211,7 +211,7 @@
                 </div>
                 <div class="notice mt-2">
                     <span>◉</span>
-                    <span>Desktop clients sync automatically through the secured API. Idle time follows each staff member's idle timer, and sessions stop automatically when a stop timer is enabled and reached.</span>
+                    <span>Desktop clients sync automatically through the secured API. Idle time follows each staff member's idle timer, and tracking stops automatically when a stop timer is enabled and reached.</span>
                 </div>
             </div>
         </div>

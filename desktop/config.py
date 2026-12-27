@@ -37,7 +37,7 @@ SCREENSHOT_DIR = DATA_DIR / "screenshots"
 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 LOG_PATH = DATA_DIR / "tracker.log"
 
-DEFAULT_API_URL = os.environ.get("OTT_API_URL", "http://127.0.0.1:8000/api/v1")
+DEFAULT_API_URL = os.environ.get("OTT_API_URL", "https://hrm.rilosoft.com/api/v1")
 
 WORK_WINDOWS: tuple[tuple[time, time], ...] = (
     (time(9, 0), time(13, 15)),
@@ -162,6 +162,43 @@ def is_within_work_window(at: datetime | None = None) -> bool:
     return schedule_status(at).is_open
 
 
+def window_session_bounds(at: datetime | None = None) -> tuple[datetime, datetime]:
+    """Local Dhaka bounds of the office window used for window-session totals.
+
+    While a window is open its own bounds are returned. Between windows the
+    most recent window that already ended today is kept so the completed
+    window-session total stays visible; before the first window of the day the
+    upcoming first window is returned with zero totals.
+    """
+    local = to_local(at or utc_now())
+    today = local.date()
+    current = local.time()
+
+    for start, end in WORK_WINDOWS:
+        if start <= current < end:
+            return (
+                datetime.combine(today, start, tzinfo=DHAKA_TZ),
+                datetime.combine(today, end, tzinfo=DHAKA_TZ),
+            )
+
+    ended = [(start, end) for start, end in WORK_WINDOWS if end <= current]
+    if ended:
+        start, end = max(ended, key=lambda item: item[1])
+        return (
+            datetime.combine(today, start, tzinfo=DHAKA_TZ),
+            datetime.combine(today, end, tzinfo=DHAKA_TZ),
+        )
+
+    if WORK_WINDOWS:
+        start, end = min(WORK_WINDOWS, key=lambda item: item[0])
+        return (
+            datetime.combine(today, start, tzinfo=DHAKA_TZ),
+            datetime.combine(today, end, tzinfo=DHAKA_TZ),
+        )
+    start = datetime.combine(today, time(0, 0), tzinfo=DHAKA_TZ)
+    return start, start + timedelta(days=1)
+
+
 def _parse_window_time(value: object) -> time | None:
     if value is None:
         return None
@@ -283,13 +320,15 @@ def load_saved_schedule(db: object) -> bool:
 
 def schedule_windows_label() -> str:
     return "  ·  ".join(
-        f"{start.strftime('%H:%M')}–{end.strftime('%H:%M')}" for start, end in WORK_WINDOWS
+        f"{start.strftime('%I:%M %p').lstrip('0')}–{end.strftime('%I:%M %p').lstrip('0')}"
+        for start, end in WORK_WINDOWS
     )
 
 
 def schedule_windows_multiline() -> str:
     return "\n".join(
-        f"{start.strftime('%H:%M')} – {end.strftime('%H:%M')}" for start, end in WORK_WINDOWS
+        f"{start.strftime('%I:%M %p').lstrip('0')} – {end.strftime('%I:%M %p').lstrip('0')}"
+        for start, end in WORK_WINDOWS
     )
 
 

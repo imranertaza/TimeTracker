@@ -211,8 +211,8 @@
     <div class="card mb-3">
         <div class="card-head">
             <div>
-                <h3 class="card-title">Work sessions</h3>
-                <div class="card-subtitle">All desktop sessions recorded on this date</div>
+                <h3 class="card-title">Window sessions</h3>
+                <div class="card-subtitle">All desktop window sessions recorded on this date</div>
             </div>
         </div>
         <div class="table-wrap">
@@ -249,7 +249,7 @@
                         <td class="text-right"><a class="button button-secondary button-sm" href="{{ route('sessions.show', $session) }}">Details</a></td>
                     </tr>
                 @empty
-                        <tr><td colspan="10"><div class="empty"><div class="empty-icon">◷</div>No sessions for this date.</div></td></tr>
+                        <tr><td colspan="10"><div class="empty"><div class="empty-icon">◷</div>No window sessions for this date.</div></td></tr>
 
                 @endforelse
                 </tbody>
