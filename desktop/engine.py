@@ -326,25 +326,27 @@ class TrackingEngine:
                 )
 
     def stop_for_workstation_lock(self) -> bool:
-        """Stop tracking immediately when Windows locks the PC.
+        """Stop an active work session when Windows locks the PC.
 
-        Locking (manual Win+L or automatic lock) must not wait for the
-        inactivity stop timer. The session stays stopped after unlocking so
-        the staff member presses Start again, while window-session totals
-        continue from the saved sessions.
+        Locking must not stop tracking while the staff member is working away
+        from the PC (away mode) or on a namaz/toilet break: away time keeps
+        counting, and a break keeps its own allowance timer so it stops when
+        the allowance ends. Only a normal active session is stopped
+        immediately. The session stays stopped after unlocking so the staff
+        member presses Start again, while window-session totals continue from
+        the saved sessions.
         """
         with self._lock:
-            if self.state not in ("running", "on_break") or not self.session_uuid:
+            if self.state != "running" or not self.session_uuid or self.away:
                 return False
             self.stop_session("Computer locked", auto=True)
             return True
 
-    def _stop_open_row(self, row) -> None:
-        now = iso_utc(utc_now())
+    def _stop_open_row(self, row, ended_at: str | None = None) -> None:
         self.db.update_session(
             row["uuid"],
             status="stopped",
-            ended_at=now,
+            ended_at=ended_at or iso_utc(utc_now()),
             away=0,
             stop_synced=0,
         )
@@ -357,6 +359,7 @@ class TrackingEngine:
 
         from config import parse_iso
 
+        now = utc_now()
         started = parse_iso(row["started_at"])
         if not started or to_local(started).date() != dhaka_now().date():
             self._stop_open_row(row)
@@ -364,7 +367,6 @@ class TrackingEngine:
             self._record_auto_stop("Previous day's open session closed", now)
             return False
 
-        now = utc_now()
         last_saved = parse_iso(row["updated_at"]) or started
         if last_saved < started:
             last_saved = started
@@ -484,16 +486,40 @@ class TrackingEngine:
                     "Recovered an open break. Tracking is still paused; it stops "
                     "automatically when the allowance ends."
                 )
-            else:
-                self.state = "running"
-                if not self.away:
-                    self._schedule_next_screenshot(now, skip_current=False)
-                self.emit(
-                    "Recovered and resumed today's open tracking session in away mode."
-                    if self.away
-                    else "Recovered and resumed today's open tracking session."
-                )
+                return True
 
+            if not self.away:
+                # A normal active session left open by a PC restart, crash or
+                # forced close must not auto-start again when the tracker
+                # boots. Close it at the last saved moment and raise the usual
+                # auto-stop alert so the staff member presses Start again.
+                self._stop_open_row(row, iso_utc(last_saved))
+                self.session_uuid = None
+                self.started_at = None
+                self.ended_at = None
+                self.active_seconds = 0
+                self.idle_seconds = 0
+                self.away_seconds = 0
+                self.break_seconds = 0
+                self.state = "idle"
+                self._minutes.clear()
+                self._current_minute = None
+                self.emit(
+                    "Tracking was active when the PC restarted. "
+                    "Tracking stays stopped; press Start tracking to continue."
+                )
+                self._record_auto_stop(
+                    "Computer restarted",
+                    now,
+                    row["active_seconds"] or 0,
+                    row["idle_seconds"] or 0,
+                    row["away_seconds"] or 0,
+                    row["break_seconds"] or 0,
+                )
+                return False
+
+            self.state = "running"
+            self.emit("Recovered and resumed today's open tracking session in away mode.")
             return True
 
     # ------------------------------------------------------------------ breaks

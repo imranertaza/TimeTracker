@@ -813,11 +813,32 @@ def test_workstation_lock_stops_tracking() -> None:
         check("window active continues after lock restart", snap["window_active_seconds"] >= 45, True)
         check("window idle continues after lock restart", snap["window_idle_seconds"] >= 10, True)
 
+        # Locking during away mode keeps counting: working away from the PC.
         engine.set_away(True)
-        check("lock stops away session too", engine.stop_for_workstation_lock(), True)
+        check("lock does not stop away session", engine.stop_for_workstation_lock(), False)
         snap = engine.snapshot()
-        check("away mode cleared after lock stop", snap["away"], False)
-        check("away lock alert reason", (engine.consume_auto_stops() or [{}])[0].get("reason"), "Computer locked")
+        check("away session stays running after lock", snap["state"], "running")
+        check("away mode stays on after lock", snap["away"], True)
+        check("away lock emits no alert", engine.consume_auto_stops(), [])
+        engine.set_away(False)
+
+        # Locking during a namaz/toilet break keeps the break running until
+        # its allowance ends, which still stops tracking automatically.
+        check("break starts before lock", engine.start_break("asor"), True)
+        check("lock does not stop break session", engine.stop_for_workstation_lock(), False)
+        snap = engine.snapshot()
+        check("break stays paused after lock", snap["state"], "on_break")
+        check("break lock emits no alert", engine.consume_auto_stops(), [])
+        with engine._lock:
+            engine.break_ends_at = utc_now() - timedelta(seconds=1)
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check(
+            "break allowance still stops tracking after lock",
+            events[0]["reason"] if events else None,
+            "Break allowance ended",
+        )
+        check("break expiry leaves tracking stopped", engine.snapshot()["state"], "idle")
     finally:
         engine_module.is_within_work_window = original_window_check
         config_module.WORK_WINDOWS = saved_windows
@@ -825,6 +846,46 @@ def test_workstation_lock_stops_tracking() -> None:
             engine.stop_session("test cleanup")
         except Exception:
             pass
+        db.close()
+
+
+def test_restart_stops_active_session() -> None:
+    print("\n-- restart while active --")
+    db = Database(Path(tempfile.mkdtemp(prefix="ott-restart-test-")) / "tracker.db")
+    engine = TrackingEngine(db)
+    original_window_check = engine_module.is_within_work_window
+    engine_module.is_within_work_window = lambda at=None: True
+    try:
+        now = utc_now()
+        db.create_session("restart-active", iso_utc(now - timedelta(minutes=10)), "test-pc")
+        db.update_session(
+            "restart-active",
+            active_seconds=240,
+            idle_seconds=30,
+            away_seconds=15,
+            break_seconds=20,
+        )
+        last_saved = db.get_session("restart-active")["updated_at"]
+
+        check("active open session is not auto-resumed", engine.resume_if_possible(), False)
+        snap = engine.snapshot()
+        check("tracking stays stopped after restart", snap["state"], "idle")
+        check("no live session after restart", snap["session_uuid"], None)
+        row = db.get_session("restart-active")
+        check("open session is closed on restart", row["status"], "stopped")
+        check("restart stop uses last saved time", row["ended_at"], last_saved)
+        check("saved active total is kept", int(row["active_seconds"]), 240)
+        check("window active total continues after restart", snap["window_active_seconds"], 240)
+
+        events = engine.consume_auto_stops()
+        check("restart emits one alert event", len(events), 1)
+        check("restart alert reason", events[0]["reason"] if events else None, "Computer restarted")
+        check("restart alert carries saved totals", events[0]["active_seconds"] if events else None, 240)
+
+        check("session can still be started manually", engine.start_session(), True)
+        engine.stop_session("test cleanup")
+    finally:
+        engine_module.is_within_work_window = original_window_check
         db.close()
 
 
@@ -843,6 +904,7 @@ if __name__ == "__main__":
     test_auto_stop_events_are_recorded()
     test_window_session_totals_continue_across_start_stop()
     test_workstation_lock_stops_tracking()
+    test_restart_stops_active_session()
     test_door_opening_api_calls()
 
     print()

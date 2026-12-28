@@ -9,7 +9,7 @@ import traceback
 import tkinter as tk
 from tkinter import messagebox
 
-from config import APP_NAME, ICON_PATH, LOG_PATH
+from config import APP_NAME, ICON_PATH, LOG_PATH, ROOT_DIR
 from ui import TrackerApp
 
 MUTEX_NAME = "Global\\OfficeTimeTracker-Dhaka-8A4C2F1D"
@@ -74,11 +74,14 @@ def apply_window_icon(root: tk.Tk) -> None:
         pass
 
     # Tk on non-Windows platforms can still show a PNG title-bar icon.
-    try:
-        root._app_icon = tk.PhotoImage(file=str(ICON_PATH.with_suffix(".png")))
-        root.iconphoto(True, root._app_icon)
-    except Exception:
-        pass
+    for png in (ICON_PATH.with_suffix(".png"), ROOT_DIR / "assets" / "app-icon.png"):
+        try:
+            if png.exists():
+                root._app_icon = tk.PhotoImage(file=str(png))
+                root.iconphoto(True, root._app_icon)
+                return
+        except Exception:
+            continue
 
 
 def report_callback_exception(exc_type, exc_value, exc_tb) -> None:

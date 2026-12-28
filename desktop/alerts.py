@@ -39,6 +39,7 @@ REASON_TITLES = {
     "Office hours ended": "Auto-stopped: office hours ended",
     "Break allowance ended": "Auto-stopped: break allowance ended",
     "Computer locked": "Auto-stopped: computer locked",
+    "Computer restarted": "Auto-stopped: computer restarted",
     "Previous day's open session closed": "Auto-stopped: previous day's session closed",
 }
 
@@ -47,6 +48,7 @@ REASON_DETAILS = {
     "Office hours ended": "The office work window has closed, so tracking was stopped.",
     "Break allowance ended": "The break ran past its allowed time, so tracking was stopped.",
     "Computer locked": "The computer was locked, so tracking was stopped. Unlock and press Start tracking to continue.",
+    "Computer restarted": "The PC was restarted while tracking was active, so tracking stayed stopped. Press Start tracking to continue.",
     "Previous day's open session closed": "A session left open from a previous day was closed.",
 }
 

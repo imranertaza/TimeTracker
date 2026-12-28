@@ -11,6 +11,7 @@ All authenticated requests need:
 ```http
 Authorization: Bearer <token>
 Accept: application/json
+X-Device-Id: <stable desktop device id>
 ```
 
 Timestamps are ISO 8601. The server stores UTC and applies Asia/Dhaka rules for office windows and reports.
@@ -28,7 +29,8 @@ Content-Type: application/json
 {
   "email": "staff@officetracker.test",
   "password": "Staff@12345",
-  "device_name": "OFFICE-PC-01"
+  "device_name": "OFFICE-PC-01",
+  "device_id": "9f2c5a4e-4d2f-4c9d-9a52-0d6b8c7e1f30"
 }
 ```
 
@@ -72,7 +74,18 @@ Response `200`:
 }
 ```
 
-Logging in invalidates the previous desktop token for that user.
+Each account can use the desktop app on only one device at a time. While the
+currently logged-in PC is online, a login attempt from a different `device_id`
+is rejected with `409` and `{"code": "device_conflict", "message": "..."}`.
+Logging in again from the same `device_id` rotates the token. If the previous
+PC has been offline for more than 2 minutes (closed/crashed), a new device may
+take over; the old token is revoked and the old tracker stops tracking and
+returns to the login screen on its next request.
+
+Desktop API requests must send the same `device_id` in the `X-Device-Id`
+header. A token used without the matching header is rejected with `401` and
+`{"code": "device_replaced", "message": "..."}`. Web panel logins are not
+affected by this restriction.
 
 The `schedule` object is per user. If an admin has set a custom office time for
 this staff member, `schedule.windows` contains those custom windows. Otherwise

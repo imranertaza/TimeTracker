@@ -70,8 +70,12 @@ class TrackerApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title(f"{APP_NAME} · Dhaka")
-        self.root.geometry("1160x780")
-        self.root.minsize(1020, 720)
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width = min(1160, max(940, screen_w - 80))
+        height = min(780, max(660, screen_h - 100))
+        self.root.geometry(f"{width}x{height}")
+        self.root.minsize(min(940, width), min(640, height))
         self.root.configure(bg=BG)
 
         self.db = Database()
@@ -84,9 +88,17 @@ class TrackerApp:
             on_unlock=self._on_workstation_unlock,
         )
         self.session_events.start()
-        self.sync = SyncService(self.db, on_schedule_change=self._on_settings_changed)
+        self.sync = SyncService(
+            self.db,
+            on_schedule_change=self._on_settings_changed,
+            on_auth_error=self._on_auth_error,
+        )
         self.sync.start()
-        self.settings = SettingsWatcher(self.db, on_change=self._on_settings_changed)
+        self.settings = SettingsWatcher(
+            self.db,
+            on_change=self._on_settings_changed,
+            on_auth_error=self._on_auth_error,
+        )
 
         self.api_url = self.db.get_setting("api_url", DEFAULT_API_URL) or DEFAULT_API_URL
         self.token = self.db.get_setting("api_token")
@@ -163,41 +175,40 @@ class TrackerApp:
         self._clear()
         self.root.configure(bg=DARK)
 
-        wrap = tk.Frame(self.root, bg=DARK, width=1080, height=680)
-        wrap.place(relx=0.5, rely=0.5, anchor="center")
-        wrap.pack_propagate(False)
+        wrap = tk.Frame(self.root, bg=DARK)
+        wrap.place(relx=0.5, rely=0.5, anchor="center", relwidth=1, relheight=1)
         wrap.grid_columnconfigure(0, weight=55, uniform="login")
         wrap.grid_columnconfigure(1, weight=45, uniform="login")
         wrap.grid_rowconfigure(0, weight=1)
 
         story = tk.Frame(wrap, bg=DARK)
-        story.grid(row=0, column=0, sticky="nsew", padx=(28, 20), pady=30)
+        story.grid(row=0, column=0, sticky="nsew", padx=(24, 14), pady=22)
 
         brand = tk.Frame(story, bg=DARK)
         brand.pack(anchor="w")
-        tk.Label(brand, text="OT", bg=GREEN, fg="#ffffff", font=(FONT, 17, "bold"), width=3, height=1).pack(side="left", padx=(0, 12))
+        tk.Label(brand, text="OT", bg=GREEN, fg="#ffffff", font=(FONT, 15, "bold"), width=3, height=1).pack(side="left", padx=(0, 10))
         brand_text = tk.Frame(brand, bg=DARK)
         brand_text.pack(side="left")
-        tk.Label(brand_text, text=APP_NAME, bg=DARK, fg="#ffffff", font=(FONT, 14, "bold")).pack(anchor="w")
-        tk.Label(brand_text, text="DHAKA · BANGLADESH", bg=DARK, fg="#86a899", font=(FONT, 8, "bold")).pack(anchor="w")
+        tk.Label(brand_text, text=APP_NAME, bg=DARK, fg="#ffffff", font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(brand_text, text="DHAKA · BANGLADESH", bg=DARK, fg="#86a899", font=(FONT, 7, "bold")).pack(anchor="w")
 
         tk.Label(
             story,
             text="Every working\nminute, accounted for.",
             bg=DARK,
             fg="#eaf7f1",
-            font=(FONT, 35, "bold"),
+            font=(FONT, 30, "bold"),
             justify="left",
             anchor="w",
-        ).pack(anchor="w", pady=(58, 16))
+        ).pack(anchor="w", pady=(38, 12))
         tk.Label(
             story,
-            text="A complete office time tracker for your Windows PC. It opens with the computer, enforces office hours, counts activity, captures random screenshots and reports prayer breaks.",
+            text="A complete office time tracker for your PC. It opens with the computer, enforces office hours, counts activity, captures random screenshots and reports prayer breaks.",
             bg=DARK,
             fg="#9dc2b2",
-            font=(FONT, 10),
+            font=(FONT, 9),
             justify="left",
-            wraplength=440,
+            wraplength=390,
             anchor="w",
         ).pack(anchor="w")
 
@@ -212,19 +223,19 @@ class TrackerApp:
         ]
         for feature in features:
             row = tk.Frame(story, bg=DARK)
-            row.pack(anchor="w", pady=4)
-            tk.Label(row, text="●", bg=DARK, fg="#4bd39e", font=(FONT, 7)).pack(side="left", padx=(0, 10))
-            tk.Label(row, text=feature, bg=DARK, fg="#c7ded4", font=(FONT, 9)).pack(side="left")
+            row.pack(anchor="w", pady=2)
+            tk.Label(row, text="●", bg=DARK, fg="#4bd39e", font=(FONT, 6)).pack(side="left", padx=(0, 8))
+            tk.Label(row, text=feature, bg=DARK, fg="#c7ded4", font=(FONT, 8)).pack(side="left")
 
-        tk.Label(story, text="All timestamps use Asia/Dhaka (UTC+6).", bg=DARK, fg="#719687", font=(FONT, 8)).pack(anchor="w", side="bottom")
+        tk.Label(story, text="All timestamps use Asia/Dhaka (UTC+6).", bg=DARK, fg="#719687", font=(FONT, 7)).pack(anchor="w", side="bottom")
 
         panel_wrap = tk.Frame(wrap, bg=DARK)
-        panel_wrap.grid(row=0, column=1, sticky="nsew", padx=(10, 28), pady=30)
-        panel = tk.Frame(panel_wrap, bg=SURFACE, padx=38, pady=34)
+        panel_wrap.grid(row=0, column=1, sticky="nsew", padx=(8, 24), pady=22)
+        panel = tk.Frame(panel_wrap, bg=SURFACE, padx=28, pady=24)
         panel.pack(fill="both", expand=True)
 
-        tk.Label(panel, text="Welcome back", bg=SURFACE, fg=TEXT, font=(FONT, 23, "bold"), anchor="w").pack(fill="x")
-        tk.Label(panel, text="Sign in to start your office tracker.", bg=SURFACE, fg=MUTED, font=(FONT, 10), anchor="w").pack(fill="x", pady=(4, 22))
+        tk.Label(panel, text="Welcome back", bg=SURFACE, fg=TEXT, font=(FONT, 21, "bold"), anchor="w").pack(fill="x")
+        tk.Label(panel, text="Sign in to start your office tracker.", bg=SURFACE, fg=MUTED, font=(FONT, 9), anchor="w").pack(fill="x", pady=(3, 16))
 
         if message:
             box = tk.Label(
@@ -358,7 +369,13 @@ class TrackerApp:
             except ApiError as exc:
                 if exc.is_auth_error:
                     self.db.set_setting("api_token", None)
-                    self.root.after(0, lambda: self._auto_login_done(api_url, None, "Your saved session expired. Please sign in again."))
+                    message = "Your saved session expired. Please sign in again."
+                    if exc.payload.get("code") == "device_replaced":
+                        message = (
+                            "This account is now active on another device. "
+                            "Tracking is disabled on this PC. Sign in again here to take over."
+                        )
+                    self.root.after(0, lambda msg=message: self._auto_login_done(api_url, None, msg))
                 else:
                     self.root.after(0, lambda: self._auto_login_done(api_url, cached_user, None, offline=True))
             except Exception:
@@ -385,210 +402,283 @@ class TrackerApp:
         self._clear()
         self.root.configure(bg=BG)
 
-        top = tk.Frame(self.root, bg=DARK, height=84)
+        top = tk.Frame(self.root, bg=DARK, height=58)
         top.pack(fill="x")
         top.pack_propagate(False)
 
         brand = tk.Frame(top, bg=DARK)
-        brand.pack(side="left", padx=26, pady=17)
-        tk.Label(brand, text="OT", bg=GREEN, fg="#ffffff", font=(FONT, 16, "bold"), width=2, height=1).pack(side="left", padx=(0, 12))
+        brand.pack(side="left", padx=(16, 0))
+        tk.Label(brand, text="OT", bg=GREEN, fg="#ffffff", font=(FONT, 13, "bold"), width=2, height=1).pack(side="left", padx=(0, 9))
         brand_text = tk.Frame(brand, bg=DARK)
         brand_text.pack(side="left")
-        tk.Label(brand_text, text=APP_NAME, bg=DARK, fg="#ffffff", font=(FONT, 14, "bold")).pack(anchor="w")
-        tk.Label(brand_text, text="ASIA/DHAKA · OFFICE TRACKER", bg=DARK, fg="#86a899", font=(FONT, 8, "bold")).pack(anchor="w")
+        tk.Label(brand_text, text=APP_NAME, bg=DARK, fg="#ffffff", font=(FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(brand_text, text="ASIA/DHAKA · OFFICE TRACKER", bg=DARK, fg="#86a899", font=(FONT, 7, "bold")).pack(anchor="w")
 
         right = tk.Frame(top, bg=DARK)
-        right.pack(side="right", padx=26, pady=14)
-        self.top_clock = tk.Label(right, text="", bg=DARK, fg="#ffffff", font=(MONO, 13, "bold"))
-        self.top_clock.pack(side="left", padx=(0, 18))
+        right.pack(side="right", padx=(0, 16))
+        self._button(
+            right,
+            "Sign out",
+            self._logout,
+            bg=DARK_SOFT,
+            fg="#dfece6",
+            font=(FONT, 8, "bold"),
+            padx=9,
+            pady=6,
+            activebackground="#1f4637",
+        ).pack(side="right")
+
         user_box = tk.Frame(right, bg=DARK)
-        user_box.pack(side="left", padx=(0, 14))
+        user_box.pack(side="right", padx=(0, 12))
         name = (self.user or {}).get("name", "Staff")
-        self.top_user = tk.Label(user_box, text=name, bg=DARK, fg="#dfece6", font=(FONT, 9, "bold"))
+        self.top_user = tk.Label(user_box, text=name, bg=DARK, fg="#dfece6", font=(FONT, 8, "bold"))
         self.top_user.pack(anchor="e")
-        tk.Label(user_box, text="STAFF", bg=DARK, fg="#86a899", font=(FONT, 7, "bold")).pack(anchor="e")
-        self._button(right, "Sign out", self._logout, bg=DARK_SOFT, fg="#dfece6", font=(FONT, 9, "bold"), padx=11, pady=7).pack(side="left")
+        tk.Label(user_box, text="STAFF", bg=DARK, fg="#86a899", font=(FONT, 6, "bold")).pack(anchor="e")
+
+        self.top_clock = tk.Label(right, text="", bg=DARK, fg="#ffffff", font=(MONO, 11, "bold"))
+        self.top_clock.pack(side="right", padx=(0, 14))
+
+        # Compact sync chip lives in the top bar: status dot, short label, and
+        # the manual "Sync now" action all in one place.
+        sync_chip = tk.Frame(right, bg=DARK)
+        sync_chip.pack(side="right", padx=(0, 14))
+        self.sync_dot = tk.Label(sync_chip, text="●", bg=DARK, fg=ORANGE, font=(FONT, 10, "bold"))
+        self.sync_dot.pack(side="left")
+        self.sync_label = tk.Label(
+            sync_chip,
+            text="Connecting…",
+            bg=DARK,
+            fg="#cfe5da",
+            font=(FONT, 8, "bold"),
+            width=18,
+            anchor="e",
+        )
+        self.sync_label.pack(side="left", padx=(4, 6))
+        self._button(
+            sync_chip,
+            "Sync now",
+            self._sync_now,
+            bg=DARK_SOFT,
+            fg="#dfece6",
+            font=(FONT, 8, "bold"),
+            padx=8,
+            pady=4,
+            activebackground="#1f4637",
+        ).pack(side="left")
 
         content = tk.Frame(self.root, bg=BG)
-        content.pack(fill="both", expand=True, padx=24, pady=16)
+        content.pack(fill="both", expand=True, padx=16, pady=10)
 
         schedule = tk.Frame(content, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
-        schedule.pack(fill="x", pady=(0, 14))
-        self.schedule_badge = tk.Label(schedule, text="", bg=GREEN_SOFT, fg=GREEN_DARK, font=(FONT, 8, "bold"), padx=10, pady=5)
-        self.schedule_badge.pack(side="left", padx=16, pady=11)
-        self.schedule_text = tk.Label(schedule, text="", bg=SURFACE, fg=MUTED, font=(FONT, 9))
-        self.schedule_text.pack(side="left", padx=(0, 12))
-        self.schedule_right = tk.Label(schedule, text="", bg=SURFACE, fg=MUTED, font=(FONT, 9, "bold"))
-        self.schedule_right.pack(side="right", padx=16)
+        schedule.pack(fill="x", pady=(0, 10))
+        self.schedule_badge = tk.Label(schedule, text="", bg=GREEN_SOFT, fg=GREEN_DARK, font=(FONT, 7, "bold"), padx=8, pady=4)
+        self.schedule_badge.pack(side="left", padx=12, pady=7)
+        self.schedule_text = tk.Label(schedule, text="", bg=SURFACE, fg=MUTED, font=(FONT, 8))
+        self.schedule_text.pack(side="left", padx=(0, 10))
+        self.schedule_right = tk.Label(schedule, text="", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"))
+        self.schedule_right.pack(side="right", padx=12)
 
         body = tk.Frame(content, bg=BG)
-        body.pack(fill="both", expand=True)
+        body.pack(fill="x")
         body.grid_columnconfigure(0, weight=58, uniform="body")
         body.grid_columnconfigure(1, weight=42, uniform="body")
         body.grid_rowconfigure(0, weight=1)
 
         left = tk.Frame(body, bg=BG)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         right_col = tk.Frame(body, bg=BG)
-        right_col.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
+        right_col.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
 
         # Session card
         session = self._card(left)
         session.pack(fill="x")
         head = tk.Frame(session, bg=SURFACE)
-        head.pack(fill="x", padx=24, pady=(20, 0))
-        self.session_heading = tk.Label(head, text="WINDOW SESSION", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"))
+        head.pack(fill="x", padx=18, pady=(12, 0))
+        self.session_heading = tk.Label(head, text="WINDOW SESSION", bg=SURFACE, fg=MUTED, font=(FONT, 7, "bold"))
         self.session_heading.pack(side="left")
-        self.status_pill = tk.Label(head, text="NOT TRACKING", bg="#eef2ef", fg=MUTED, font=(FONT, 8, "bold"), padx=9, pady=4)
+        self.status_pill = tk.Label(head, text="NOT TRACKING", bg="#eef2ef", fg=MUTED, font=(FONT, 7, "bold"), padx=8, pady=3)
         self.status_pill.pack(side="right")
-        self.session_status = tk.Label(session, text="Ready to start", bg=SURFACE, fg=TEXT, font=(FONT, 17, "bold"), anchor="w")
-        self.session_status.pack(fill="x", padx=24, pady=(10, 0))
-        self.timer_label = tk.Label(session, text="00:00:00", bg=SURFACE, fg=TEXT, font=(MONO, 47, "bold"), anchor="w")
-        self.timer_label.pack(fill="x", padx=24, pady=(0, 2))
-        self.session_sub = tk.Label(session, text="Active 00:00:00   ·   Idle 00:00:00   ·   Break 00:00:00", bg=SURFACE, fg=MUTED, font=(FONT, 9), anchor="w")
-        self.session_sub.pack(fill="x", padx=24)
-        self.idle_hint = tk.Label(session, text="", bg=SURFACE, fg=MUTED, font=(FONT, 9), anchor="w")
-        self.idle_hint.pack(fill="x", padx=24, pady=(7, 0))
+        self.session_status = tk.Label(session, text="Ready to start", bg=SURFACE, fg=TEXT, font=(FONT, 13, "bold"), anchor="w")
+        self.session_status.pack(fill="x", padx=18, pady=(6, 0))
+        self.timer_label = tk.Label(session, text="00:00:00", bg=SURFACE, fg=TEXT, font=(MONO, 34, "bold"), anchor="w")
+        self.timer_label.pack(fill="x", padx=18, pady=(0, 1))
+        self.session_sub = tk.Label(session, text="Active 00:00:00   ·   Idle 00:00:00   ·   Break 00:00:00", bg=SURFACE, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.session_sub.pack(fill="x", padx=18)
+        self.idle_hint = tk.Label(session, text="", bg=SURFACE, fg=MUTED, font=(FONT, 8), anchor="w", justify="left", wraplength=460)
+        self.idle_hint.pack(fill="x", padx=18, pady=(5, 0))
 
         controls = tk.Frame(session, bg=SURFACE)
-        controls.pack(fill="x", padx=24, pady=(17, 20))
+        controls.pack(fill="x", padx=18, pady=(10, 12))
 
-        # Session controls on the first line.
+        # One toggle button: Start when idle, Stop while tracking/on break.
         control_row = tk.Frame(controls, bg=SURFACE)
         control_row.pack(fill="x")
-        self.start_button = self._button(control_row, "▶  Start tracking", self._start, bg=GREEN)
-        self.start_button.pack(side="left", padx=(0, 8))
-        self.stop_button = self._button(control_row, "■  Stop", self._stop, bg=RED_SOFT, fg=RED)
-        self.stop_button.pack(side="left", padx=(0, 8))
+        self.session_button = self._button(
+            control_row,
+            "▶  Start tracking",
+            self._toggle_session,
+            bg=GREEN,
+            font=(FONT, 10, "bold"),
+            padx=14,
+            pady=8,
+            disabledforeground="#cfe5da",
+        )
+        self.session_button.pack(side="left", padx=(0, 6))
         self.away_button = self._button(
             control_row,
-            "◉  Working away from PC",
+            "◉  Away mode",
             self._toggle_away,
             bg=PURPLE_SOFT,
             fg=PURPLE,
-            font=(FONT, 9, "bold"),
-            padx=10,
+            font=(FONT, 8, "bold"),
+            padx=9,
+            pady=8,
         )
-        self.away_button.pack(side="left", padx=(0, 8))
-        self.end_break_button = self._button(control_row, "End break", self._end_break, bg=ORANGE_SOFT, fg=ORANGE)
+        self.away_button.pack(side="left", padx=(0, 6))
+        self.end_break_button = self._button(
+            control_row,
+            "End break",
+            self._end_break,
+            bg=ORANGE_SOFT,
+            fg=ORANGE,
+            font=(FONT, 8, "bold"),
+            padx=9,
+            pady=8,
+        )
         self.end_break_button.pack(side="left")
 
-        # Break buttons get their own grid so every allowance stays visible in
-        # the default window size. New break types appear automatically.
-        break_row = tk.Frame(controls, bg=SURFACE)
-        break_row.pack(fill="x", pady=(10, 0))
-        for column in range(2):
-            break_row.grid_columnconfigure(column, weight=1, uniform="breaks")
+        # Break + door bonus buttons share one compact five-column row.
+        quick_row = tk.Frame(controls, bg=SURFACE)
+        quick_row.pack(fill="x", pady=(8, 0))
+        break_count = len(config.BREAK_TYPES)
+        quick_columns = break_count + 1
+        for column in range(quick_columns):
+            quick_row.grid_columnconfigure(column, weight=1, uniform="quick")
         self.break_buttons: dict[str, tk.Button] = {}
         for index, (break_type, rule) in enumerate(config.BREAK_TYPES.items()):
             button = self._button(
-                break_row,
-                f"{rule.get('label', break_type.title())} · {int(rule.get('minutes', 0))}m",
+                quick_row,
+                self._short_break_label(break_type, rule),
                 lambda selected=break_type: self._start_break(selected),
                 bg=SOFT,
                 fg=TEXT,
+                font=(FONT, 8, "bold"),
+                padx=4,
+                pady=6,
                 highlightbackground=BORDER,
                 highlightthickness=1,
+                activebackground=SOFT,
             )
             button.grid(
-                row=index // 2,
-                column=index % 2,
+                row=0,
+                column=index,
                 sticky="ew",
-                padx=(0, 8) if index % 2 == 0 else (0, 0),
-                pady=(0, 8),
+                padx=(0, 5) if index < quick_columns - 1 else (0, 0),
             )
             self.break_buttons[break_type] = button
 
-        door_row = tk.Frame(controls, bg=SURFACE)
-        door_row.pack(fill="x", pady=(2, 0))
         self.door_button = self._button(
-            door_row,
-            "I opened the office door · +5 min",
+            quick_row,
+            "Door bonus +5m",
             self._claim_door,
             bg=GREEN_SOFT,
             fg=GREEN_DARK,
-            font=(FONT, 9, "bold"),
+            font=(FONT, 8, "bold"),
+            padx=4,
+            pady=6,
+            activebackground=GREEN_SOFT,
         )
-        self.door_button.pack(fill="x")
+        self.door_button.grid(row=0, column=break_count, sticky="ew")
         self.door_status = tk.Label(
             controls,
             text="",
             bg=SURFACE,
             fg=MUTED,
-            font=(FONT, 8),
+            font=(FONT, 7),
             anchor="w",
             justify="left",
-            wraplength=560,
+            wraplength=460,
         )
-        self.door_status.pack(fill="x", pady=(6, 0))
+        self.door_status.pack(fill="x", pady=(4, 0))
+        session.bind("<Configure>", self._on_session_resize)
 
-        # Metrics
+        # Metrics: compact 4 x 2 grid.
         metrics_head = tk.Frame(right_col, bg=BG)
-        metrics_head.pack(fill="x", pady=(0, 8))
-        tk.Label(metrics_head, text="LIVE METRICS", bg=BG, fg=MUTED, font=(FONT, 8, "bold")).pack(side="left")
+        metrics_head.pack(fill="x", pady=(0, 6))
+        tk.Label(metrics_head, text="LIVE METRICS", bg=BG, fg=MUTED, font=(FONT, 7, "bold")).pack(side="left")
 
         metrics = tk.Frame(right_col, bg=BG)
         metrics.pack(fill="x")
-        for col in range(2):
+        for col in range(4):
             metrics.grid_columnconfigure(col, weight=1, uniform="metrics")
 
         self.metric_vars: dict[str, tk.StringVar] = {}
         self.metric_notes: dict[str, tk.Label] = {}
         metric_specs = [
-            ("active", "ACTIVE TIME", GREEN, GREEN_SOFT),
-            ("idle", "IDLE TIME", ORANGE, ORANGE_SOFT),
-            ("away", "OUTSIDE OFFICE", PURPLE, PURPLE_SOFT),
-            ("namaz", "BREAK TOTAL", PURPLE, PURPLE_SOFT),
-            ("screens", "SCREENSHOTS", BLUE, BLUE_SOFT),
-            ("keys", "KEYSTROKES", GREEN, GREEN_SOFT),
-            ("clicks", "MOUSE CLICKS", BLUE, BLUE_SOFT),
+            ("active", "ACTIVE", GREEN, GREEN_SOFT),
+            ("idle", "IDLE", ORANGE, ORANGE_SOFT),
+            ("away", "AWAY", PURPLE, PURPLE_SOFT),
+            ("namaz", "BREAK", PURPLE, PURPLE_SOFT),
+            ("screens", "SHOTS", BLUE, BLUE_SOFT),
+            ("keys", "KEYS", GREEN, GREEN_SOFT),
+            ("clicks", "CLICKS", BLUE, BLUE_SOFT),
+            ("today", "TODAY", GREEN_DARK, GREEN_SOFT),
         ]
         for index, (key, title, color, soft) in enumerate(metric_specs):
+            row, column = divmod(index, 4)
             card = tk.Frame(metrics, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
-            card.grid(row=index // 2, column=index % 2, sticky="nsew", padx=(0, 8) if index % 2 == 0 else (8, 0), pady=(0, 10))
-            tk.Label(card, text=title, bg=SURFACE, fg=MUTED, font=(FONT, 7, "bold")).pack(anchor="w", padx=14, pady=(11, 0))
+            card.grid(
+                row=row,
+                column=column,
+                sticky="nsew",
+                padx=(0, 6) if column < 3 else (0, 0),
+                pady=(0, 6) if row == 0 else (0, 0),
+            )
+            tk.Label(card, text=title, bg=SURFACE, fg=MUTED, font=(FONT, 6, "bold")).pack(anchor="w", padx=8, pady=(7, 0))
             var = tk.StringVar(value="0")
-            tk.Label(card, textvariable=var, bg=SURFACE, fg=color, font=(MONO, 18, "bold")).pack(anchor="w", padx=14, pady=(0, 1))
-            note = tk.Label(card, text=self._metric_note_text(key), bg=SURFACE, fg=MUTED, font=(FONT, 7))
-            note.pack(anchor="w", padx=14, pady=(0, 10))
+            tk.Label(card, textvariable=var, bg=SURFACE, fg=color, font=(MONO, 11, "bold")).pack(anchor="w", padx=8)
+            note = tk.Label(card, text=self._metric_note_text(key), bg=SURFACE, fg=MUTED, font=(FONT, 6))
+            note.pack(anchor="w", padx=8, pady=(0, 7))
             self.metric_vars[key] = var
             self.metric_notes[key] = note
 
-        # Sync card
-        sync_card = self._card(right_col)
-        sync_card.pack(fill="x", pady=(4, 0))
-        sync_top = tk.Frame(sync_card, bg=SURFACE)
-        sync_top.pack(fill="x", padx=16, pady=(12, 0))
-        self.sync_dot = tk.Label(sync_top, text="●", bg=SURFACE, fg=MUTED, font=(FONT, 12, "bold"))
-        self.sync_dot.pack(side="left")
-        self.sync_label = tk.Label(sync_top, text="Connecting to office server…", bg=SURFACE, fg=TEXT, font=(FONT, 8, "bold"))
-        self.sync_label.pack(side="left", padx=(6, 0))
-        self._button(sync_top, "Sync now", self._sync_now, bg=SOFT, fg=TEXT, font=(FONT, 8, "bold"), padx=9, pady=4).pack(side="right")
-        self.sync_meta = tk.Label(sync_card, text="", bg=SURFACE, fg=MUTED, font=(FONT, 7), anchor="w")
-        self.sync_meta.pack(fill="x", padx=16, pady=(2, 2))
-        self.settings_meta = tk.Label(sync_card, text="", bg=SURFACE, fg=MUTED, font=(FONT, 7), anchor="w")
-        self.settings_meta.pack(fill="x", padx=16, pady=(0, 11))
+        # Today's totals sit under the live metrics in a compact card.
+        today_card = tk.Frame(right_col, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1)
+        today_card.pack(fill="both", expand=True, pady=(2, 0))
+        tk.Label(today_card, text="TODAY SO FAR", bg=SURFACE, fg=MUTED, font=(FONT, 6, "bold")).pack(anchor="w", padx=10, pady=(7, 2))
+        self.today_label = tk.Label(
+            today_card,
+            text="Active 0m · Idle 0m · Away 0m · Namaz 0m · Toilet 0m",
+            bg=SURFACE,
+            fg=TEXT,
+            font=(FONT, 8, "bold"),
+            anchor="w",
+            justify="left",
+            wraplength=320,
+        )
+        self.today_label.pack(fill="x", padx=10, pady=(0, 8))
+        today_card.bind("<Configure>", self._on_today_resize)
 
         # Bottom area
         bottom = tk.Frame(content, bg=BG)
-        bottom.pack(fill="both", expand=True, pady=(14, 0))
+        bottom.pack(fill="both", expand=True, pady=(10, 0))
         bottom.grid_columnconfigure(0, weight=62, uniform="bottom")
         bottom.grid_columnconfigure(1, weight=38, uniform="bottom")
         bottom.grid_rowconfigure(0, weight=1)
 
         activity_card = self._card(bottom)
-        activity_card.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+        activity_card.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         act_head = tk.Frame(activity_card, bg=SURFACE)
-        act_head.pack(fill="x", padx=16, pady=(11, 5))
-        tk.Label(act_head, text="MINUTE ACTIVITY", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold")).pack(side="left")
-        self.activity_meta = tk.Label(act_head, text="", bg=SURFACE, fg=MUTED, font=(FONT, 8))
+        act_head.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(act_head, text="MINUTE ACTIVITY", bg=SURFACE, fg=MUTED, font=(FONT, 7, "bold")).pack(side="left")
+        self.activity_meta = tk.Label(act_head, text="", bg=SURFACE, fg=MUTED, font=(FONT, 7))
         self.activity_meta.pack(side="right")
 
         tree_wrap = tk.Frame(activity_card, bg=SURFACE)
-        tree_wrap.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        tree_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("Activity.Treeview", background=SURFACE, fieldbackground=SURFACE, foreground=TEXT, rowheight=23, font=(FONT, 8), borderwidth=0)
+        style.configure("Activity.Treeview", background=SURFACE, fieldbackground=SURFACE, foreground=TEXT, rowheight=21, font=(FONT, 8), borderwidth=0)
         style.configure("Activity.Treeview.Heading", background=SOFT, foreground=MUTED, font=(FONT, 7, "bold"), borderwidth=0, relief="flat")
         style.map("Activity.Treeview", background=[("selected", GREEN_SOFT)], foreground=[("selected", TEXT)])
         self.activity_tree = ttk.Treeview(
@@ -596,45 +686,57 @@ class TrackerApp:
             columns=("time", "keys", "clicks", "active", "idle", "away", "kind"),
             show="headings",
             style="Activity.Treeview",
-            height=6,
+            height=4,
         )
         for column, label, width in (
-            ("time", "MINUTE", 90),
-            ("keys", "KEYS", 65),
-            ("clicks", "CLICKS", 65),
-            ("active", "ACTIVE", 70),
-            ("idle", "IDLE", 70),
-            ("away", "AWAY", 70),
-            ("kind", "TYPE", 70),
+            ("time", "MINUTE", 80),
+            ("keys", "KEYS", 50),
+            ("clicks", "CLICKS", 50),
+            ("active", "ACTIVE", 55),
+            ("idle", "IDLE", 55),
+            ("away", "AWAY", 55),
+            ("kind", "TYPE", 55),
         ):
             self.activity_tree.heading(column, text=label)
-            self.activity_tree.column(column, width=width, anchor="w", stretch=column == "time")
+            self.activity_tree.column(column, width=width, anchor="w", stretch=True)
         self.activity_tree.pack(fill="both", expand=True)
         self.activity_tree.tag_configure("idle", foreground=ORANGE)
         self.activity_tree.tag_configure("away", foreground=PURPLE)
         self.activity_tree.tag_configure("active", foreground=TEXT)
 
         side = tk.Frame(bottom, bg=BG)
-        side.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
+        side.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
 
         info_card = self._card(side)
         info_card.pack(fill="x")
-        tk.Label(info_card, text="OFFICE RULES", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", padx=16, pady=(11, 5))
+        rules_head = tk.Frame(info_card, bg=SURFACE)
+        rules_head.pack(fill="x", padx=12, pady=(8, 3))
+        tk.Label(rules_head, text="OFFICE RULES", bg=SURFACE, fg=MUTED, font=(FONT, 7, "bold")).pack(side="left")
+        self.settings_meta = tk.Label(rules_head, text="", bg=SURFACE, fg=MUTED, font=(FONT, 6))
+        self.settings_meta.pack(side="right")
         self.rules_box = tk.Frame(info_card, bg=SURFACE)
-        self.rules_box.pack(fill="x", padx=16, pady=1)
+        self.rules_box.pack(fill="x", padx=12, pady=0)
         self._render_rules()
+        self.rules_box.bind("<Configure>", self._on_rules_resize)
 
-        self.today_label = tk.Label(info_card, text="Today: 0m active · 0m idle · 0m namaz · 0m toilet", bg=SURFACE, fg=TEXT, font=(FONT, 8, "bold"), anchor="w")
-        self.today_label.pack(fill="x", padx=16, pady=(8, 4))
-
-        self.autostart_button = self._button(info_card, "", self._toggle_autostart, bg=SOFT, fg=TEXT, font=(FONT, 8, "bold"), padx=9, pady=4)
-        self.autostart_button.pack(anchor="w", padx=16, pady=(0, 12))
+        self.autostart_button = self._button(
+            info_card,
+            "",
+            self._toggle_autostart,
+            bg=SOFT,
+            fg=TEXT,
+            font=(FONT, 7, "bold"),
+            padx=8,
+            pady=4,
+            activebackground=SOFT,
+        )
+        self.autostart_button.pack(anchor="w", padx=12, pady=(6, 8))
 
         log_card = self._card(side)
-        log_card.pack(fill="both", expand=True, pady=(12, 0))
-        tk.Label(log_card, text="ACTIVITY LOG", bg=SURFACE, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", padx=16, pady=(9, 3))
-        self.log_text = tk.Text(log_card, bg=SURFACE, fg=MUTED, font=(FONT, 7), relief="flat", bd=0, height=4, wrap="word", state="disabled")
-        self.log_text.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        log_card.pack(fill="both", expand=True, pady=(8, 0))
+        tk.Label(log_card, text="ACTIVITY LOG", bg=SURFACE, fg=MUTED, font=(FONT, 7, "bold"), anchor="w").pack(fill="x", padx=12, pady=(6, 2))
+        self.log_text = tk.Text(log_card, bg=SURFACE, fg=MUTED, font=(FONT, 6), relief="flat", bd=0, height=3, wrap="word", state="disabled")
+        self.log_text.pack(fill="both", expand=True, padx=10, pady=(0, 6))
 
         self._refresh_autostart_button()
         self._append_log("Tracker ready. Office hours and idle rules are enforced.")
@@ -644,6 +746,28 @@ class TrackerApp:
         self._tick_loop()
 
     # ------------------------------------------------------------------ schedule
+    def _on_session_resize(self, event) -> None:
+        width = max(160, event.width - 40)
+        try:
+            self.idle_hint.configure(wraplength=width)
+            self.door_status.configure(wraplength=width)
+        except tk.TclError:
+            pass
+
+    def _on_rules_resize(self, event) -> None:
+        width = max(120, event.width - 4)
+        try:
+            for label in self.rules_box.winfo_children():
+                label.configure(wraplength=width)
+        except tk.TclError:
+            pass
+
+    def _on_today_resize(self, event) -> None:
+        try:
+            self.today_label.configure(wraplength=max(120, event.width - 24))
+        except tk.TclError:
+            pass
+
     def _inactivity_rule_text(self) -> str:
         idle_minutes = config.IDLE_THRESHOLD_SECONDS // 60
         stop_minutes = config.STOP_AFTER_SECONDS // 60
@@ -661,16 +785,39 @@ class TrackerApp:
             return f"Tracking stops after {stop_minutes} minutes without input"
         return "Idle tracking and automatic stop are disabled"
 
+    def _short_break_name(self, break_type: str, rule: dict) -> str:
+        label = str(rule.get("label") or break_type.title())
+        return label.split(" ", 1)[0]
+
+    def _short_break_label(self, break_type: str, rule: dict) -> str:
+        return f"{self._short_break_name(break_type, rule)} {int(rule.get('minutes', 0))}m"
+
     def _rule_texts(self) -> list[str]:
         texts = [
             f"Window {index + 1} · {start.strftime('%I:%M %p').lstrip('0')} – {end.strftime('%I:%M %p').lstrip('0')}"
             for index, (start, end) in enumerate(config.WORK_WINDOWS)
         ]
-        texts.append(f"Inactivity · {self._inactivity_rule_text()}")
-        texts.append("Away mode · bypasses the stop timer and screenshots; office hours still apply")
-        texts.append(f"Screenshots · random once per {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes")
-        texts.append(" · ".join(f"{rule['label']} · {rule['minutes']} minutes" for rule in config.BREAK_TYPES.values()))
-        texts.append("Tracking stops automatically if a break runs past its allowance")
+        idle_minutes = config.IDLE_THRESHOLD_SECONDS // 60
+        stop_minutes = config.STOP_AFTER_SECONDS // 60
+        if idle_minutes > 0 and stop_minutes > 0:
+            inactivity = f"Idle {idle_minutes}m · stop {stop_minutes}m no input"
+        elif idle_minutes > 0:
+            inactivity = f"Idle after {idle_minutes}m no input"
+        elif stop_minutes > 0:
+            inactivity = f"Auto-stop after {stop_minutes}m no input"
+        else:
+            inactivity = "Idle tracking & auto-stop off"
+        texts.append(f"Inactivity · {inactivity}")
+        texts.append("Away · screenshots & idle stop paused")
+        texts.append(f"Screenshots · random every {config.SCREENSHOT_INTERVAL_SECONDS // 60}m")
+        texts.append(
+            "Breaks · "
+            + " · ".join(
+                f"{self._short_break_name(key, rule)} {int(rule.get('minutes', 0))}m"
+                for key, rule in config.BREAK_TYPES.items()
+            )
+        )
+        texts.append("Break over allowance stops tracking")
         return texts
 
     def _render_rules(self) -> None:
@@ -680,21 +827,31 @@ class TrackerApp:
         for child in box.winfo_children():
             child.destroy()
         for text in self._rule_texts():
-            tk.Label(box, text="•  " + text, bg=SURFACE, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", pady=1)
+            tk.Label(
+                box,
+                text="•  " + text,
+                bg=SURFACE,
+                fg=MUTED,
+                font=(FONT, 7),
+                anchor="w",
+                justify="left",
+                wraplength=300,
+            ).pack(fill="x", pady=0)
 
     def _metric_note_text(self, key: str) -> str:
         if config.IDLE_THRESHOLD_SECONDS > 0:
-            idle_note = f"Window total · idle after {config.IDLE_THRESHOLD_SECONDS // 60} min no input"
+            idle_note = f"After {config.IDLE_THRESHOLD_SECONDS // 60}m idle"
         else:
-            idle_note = "Idle tracking disabled"
+            idle_note = "Idle tracking off"
         return {
-            "active": "Window session total",
+            "active": "Window total",
             "idle": idle_note,
-            "away": "Window session total",
-            "namaz": "Window break total",
-            "screens": f"Every {config.SCREENSHOT_INTERVAL_SECONDS // 60} minutes",
+            "away": "Window total",
+            "namaz": "Break total",
+            "screens": f"Every {config.SCREENSHOT_INTERVAL_SECONDS // 60} min",
             "keys": "This session",
             "clicks": "This session",
+            "today": "Active today",
         }.get(key, "")
 
     def _refresh_metric_notes(self) -> None:
@@ -708,9 +865,7 @@ class TrackerApp:
         for break_type, button in getattr(self, "break_buttons", {}).items():
             rule = config.BREAK_TYPES.get(break_type, {})
             try:
-                button.configure(
-                    text=f"{rule.get('label', break_type.title())} · {int(rule.get('minutes', 0))}m"
-                )
+                button.configure(text=self._short_break_label(break_type, rule))
             except tk.TclError:
                 pass
 
@@ -785,6 +940,14 @@ class TrackerApp:
             self.engine.emit(
                 "Computer unlocked. Tracking stays stopped; press Start tracking to continue this window session."
             )
+
+    def _toggle_session(self) -> None:
+        """Single Start/Stop button: stops while tracking, starts when idle."""
+        state = self.engine.snapshot()["state"]
+        if state in ("running", "on_break"):
+            self._stop()
+        else:
+            self._start()
 
     def _start(self) -> None:
         if self.engine.start_session():
@@ -949,19 +1112,18 @@ class TrackerApp:
         opening = self.door_opening or {}
         bonus_seconds = int(opening.get("bonus_seconds") or 300)
         bonus_minutes = max(1, round(bonus_seconds / 60))
-        claim_label = f"I opened the office door · +{bonus_minutes} min"
 
         try:
             if not opening:
                 button.configure(
-                    text=claim_label,
+                    text=f"Door bonus +{bonus_minutes}m",
                     state="normal" if not self._door_busy else "disabled",
                     bg=GREEN_SOFT,
                     fg=GREEN_DARK,
                     activebackground=GREEN_SOFT,
                 )
                 status.configure(
-                    text="Not claimed today. The first staff member to claim gets the daily door-open bonus.",
+                    text="Door bonus not claimed today · the first staff member to claim gets it.",
                     fg=MUTED,
                 )
                 return
@@ -974,19 +1136,19 @@ class TrackerApp:
                 state = opening.get("status")
                 if state == "accepted":
                     text = (
-                        f"Admin accepted your +{bonus_minutes} min door-open bonus. "
+                        f"Admin accepted your +{bonus_minutes} min door bonus. "
                         "It is included in your monthly total."
                     )
-                    button_text, fg = f"Door bonus accepted · +{bonus_minutes} min", GREEN_DARK
+                    button_text, fg = "Door accepted", GREEN_DARK
                 elif state == "rejected":
-                    text = f"Admin rejected today's +{bonus_minutes} min door-open bonus."
-                    button_text, fg = "Door bonus rejected", RED
+                    text = f"Admin rejected today's +{bonus_minutes} min door bonus."
+                    button_text, fg = "Door rejected", RED
                 else:
                     text = (
-                        f"You claimed today's +{bonus_minutes} min door-open bonus at {claimed_text}. "
+                        f"You claimed today's +{bonus_minutes} min door bonus at {claimed_text}. "
                         "Waiting for admin approval."
                     )
-                    button_text, fg = "Door bonus claimed · pending approval", ORANGE
+                    button_text, fg = "Door pending", ORANGE
                 button.configure(
                     text=button_text,
                     state="disabled",
@@ -998,7 +1160,7 @@ class TrackerApp:
                 return
 
             button.configure(
-                text="Door bonus already claimed today",
+                text="Door taken",
                 state="disabled",
                 bg=SOFT,
                 fg=MUTED,
@@ -1006,8 +1168,8 @@ class TrackerApp:
             )
             status.configure(
                 text=(
-                    f"Today's door-open bonus was claimed by {name} at {claimed_text}. "
-                    "Only the first staff member each day receives it."
+                    f"Door bonus claimed by {name} at {claimed_text} · "
+                    "only the first staff member each day receives it."
                 ),
                 fg=MUTED,
             )
@@ -1018,10 +1180,10 @@ class TrackerApp:
         try:
             if autostart.is_installed():
                 autostart.uninstall()
-                self._append_log("Windows auto-start disabled.")
+                self._append_log("Auto-start on login disabled.")
             else:
                 target = autostart.install(ROOT_DIR / "main.py")
-                self._append_log(f"Windows auto-start enabled: {target.name}")
+                self._append_log(f"Auto-start on login enabled: {target.name}")
             self._refresh_autostart_button()
         except Exception as exc:
             messagebox.showerror("Auto-start", f"Could not update Windows auto-start:\n{exc}", parent=self.root)
@@ -1030,9 +1192,10 @@ class TrackerApp:
         try:
             installed = autostart.is_installed()
             self.autostart_button.configure(
-                text=("✓ Auto-start with Windows · On" if installed else "Enable auto-start with Windows"),
+                text=("✓ Auto-start on login" if installed else "+ Enable auto-start on login"),
                 fg=GREEN_DARK if installed else TEXT,
                 bg=GREEN_SOFT if installed else SOFT,
+                activebackground=GREEN_SOFT if installed else SOFT,
             )
         except tk.TclError:
             pass
@@ -1068,6 +1231,43 @@ class TrackerApp:
                 pass
             self._tick_job = None
         self._build_login("Signed out. Sign in to resume tracking.")
+
+    def _on_auth_error(self, token: str, message: str) -> None:
+        """Called from sync/settings worker threads when the token is revoked.
+
+        A second login from another PC (or an admin reset) invalidates this
+        desktop token. Stop tracking and return to the login screen so the
+        same account can never keep tracking on two PCs at once.
+        """
+        try:
+            self.root.after(0, lambda tok=token, msg=message: self._force_logout(tok, msg))
+        except tk.TclError:
+            pass
+
+    def _force_logout(self, token: str, message: str) -> None:
+        if self.view != "main" or (token and token != self.token):
+            return
+        snap = self.engine.snapshot()
+        if snap["state"] in ("running", "on_break"):
+            self.engine.stop_session("Signed in on another device")
+        self.token = None
+        self.user = None
+        self.settings.stop()
+        self.db.set_setting("api_token", None)
+        self.db.set_setting("user_json", None)
+        self.db.set_setting("door_opening_json", None)
+        self.door_opening = None
+        self._clear_auto_stop_alert()
+        if self._tick_job:
+            try:
+                self.root.after_cancel(self._tick_job)
+            except tk.TclError:
+                pass
+            self._tick_job = None
+        self._build_login(
+            "This desktop was signed out by a newer login or server security check. "
+            f"{message} Sign in again to continue on this PC."
+        )
 
     # ------------------------------------------------------------------ refresh
     def _clear_auto_stop_alert(self) -> None:
@@ -1231,11 +1431,27 @@ class TrackerApp:
         )
         self.idle_hint.configure(text=hint, fg=hint_fg)
 
-        self.start_button.configure(state="normal" if state == "idle" and schedule.is_open else "disabled")
-        self.stop_button.configure(state="normal" if state in ("running", "on_break") else "disabled")
+        if state in ("running", "on_break"):
+            self.session_button.configure(
+                text="■  Stop",
+                state="normal",
+                bg=RED_SOFT,
+                fg=RED,
+                activebackground=RED_SOFT,
+                activeforeground=RED,
+            )
+        else:
+            self.session_button.configure(
+                text="▶  Start tracking",
+                state="normal" if schedule.is_open else "disabled",
+                bg=GREEN,
+                fg="#ffffff",
+                activebackground=GREEN,
+                activeforeground="#ffffff",
+            )
         self.away_button.configure(
             state="normal" if state == "running" else "disabled",
-            text=("←  Return to PC" if snap["away"] else "◉  Working away from PC"),
+            text=("←  Back to PC" if snap["away"] else "◉  Away mode"),
             bg=PURPLE if snap["away"] else PURPLE_SOFT,
             fg="#ffffff" if snap["away"] else PURPLE,
             activebackground=PURPLE if snap["away"] else PURPLE_SOFT,
@@ -1260,29 +1476,28 @@ class TrackerApp:
 
         today = self.db.today_summary(dhaka_now().date())
         today_breaks = self.db.today_break_totals(dhaka_now().date())
+        self.metric_vars["today"].set(format_duration(today["active_seconds"], True))
         self.today_label.configure(
             text=(
-                f"Today: {format_duration(today['active_seconds'])} active · "
-                f"{format_duration(today['idle_seconds'])} idle · "
-                f"{format_duration(today['away_seconds'])} away · "
-                f"{format_duration(today_breaks['namaz'])} namaz · "
-                f"{format_duration(today_breaks['toilet'])} toilet"
+                f"Active {format_duration(today['active_seconds'])} · "
+                f"Idle {format_duration(today['idle_seconds'])} · "
+                f"Away {format_duration(today['away_seconds'])} · "
+                f"Namaz {format_duration(today_breaks['namaz'])} · "
+                f"Toilet {format_duration(today_breaks['toilet'])}"
             )
         )
 
         sync = self.sync.status()
         if sync["last_error"]:
-            self.sync_dot.configure(fg=RED)
-            self.sync_label.configure(text="Sync needs attention", fg=RED)
-            self.sync_meta.configure(text=sync["last_error"][:95])
+            self.sync_dot.configure(fg="#ff8b84")
+            self.sync_label.configure(text="Sync issue", fg="#ffb3ad")
         elif sync["online"]:
-            self.sync_dot.configure(fg=GREEN)
-            self.sync_label.configure(text="Connected to office server", fg=GREEN_DARK)
-            self.sync_meta.configure(text=f"Last sync: {format_local(sync['last_sync_at'], '%I:%M:%S %p')} · {self.api_url}")
+            self.sync_dot.configure(fg="#5fd6a6")
+            synced_at = format_local(sync["last_sync_at"], "%I:%M %p") if sync.get("last_sync_at") else "now"
+            self.sync_label.configure(text=f"Synced {synced_at}", fg="#cfe5da")
         else:
-            self.sync_dot.configure(fg=ORANGE)
-            self.sync_label.configure(text="Waiting for office server", fg=ORANGE)
-            self.sync_meta.configure(text="Data is stored locally and will retry automatically.")
+            self.sync_dot.configure(fg="#f0b357")
+            self.sync_label.configure(text="Offline · retrying", fg="#f0c27a")
 
         self._refresh_settings_status()
 
@@ -1290,28 +1505,20 @@ class TrackerApp:
         """Show whether admin setting changes are arriving live."""
         watcher = getattr(self, "settings", None)
         if watcher is None or not watcher.is_running:
-            self.settings_meta.configure(text="Live settings: off", fg=ORANGE)
+            self.settings_meta.configure(text="Live settings off", fg=ORANGE)
             return
 
         if watcher.last_error:
-            self.settings_meta.configure(
-                text=f"Live settings: retrying · {watcher.last_error[:70]}",
-                fg=ORANGE,
-            )
+            self.settings_meta.configure(text="Live settings retrying", fg=ORANGE)
             return
 
         if watcher.last_applied_at:
             self.settings_meta.configure(
-                text=f"Live settings: on · last update {format_local(watcher.last_applied_at, '%I:%M:%S %p')}",
+                text=f"Live settings · {format_local(watcher.last_applied_at, '%I:%M %p')}",
                 fg=GREEN_DARK,
             )
-        elif watcher.last_check_at:
-            self.settings_meta.configure(
-                text=f"Live settings: on · checked {format_local(watcher.last_check_at, '%I:%M:%S %p')}",
-                fg=MUTED,
-            )
         else:
-            self.settings_meta.configure(text="Live settings: on · waiting for the first check", fg=MUTED)
+            self.settings_meta.configure(text="Live settings on", fg=MUTED)
 
     def _refresh_activity_table(self) -> None:
         for item in self.activity_tree.get_children():

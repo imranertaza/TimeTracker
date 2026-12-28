@@ -1,0 +1,29 @@
+Office Time Tracker — Developer Login Details
+=============================================
+
+For development and testing only.
+Do not show these credentials on any login form or share them with staff.
+
+Desktop staff login server API URL
+----------------------------------
+https://hrm.rilosoft.com/api/v1
+
+Admin
+-----
+Email:    admin@officetracker.test
+Password: Admin@12345
+
+Manager
+-------
+Email:    manager@officetracker.test
+Password: Manager@12345
+
+Staff (demo)
+------------
+Email:    staff@officetracker.test
+Password: Staff@12345
+
+Staff (second demo)
+-------------------
+Email:    staff2@officetracker.test
+Password: Staff@12345
