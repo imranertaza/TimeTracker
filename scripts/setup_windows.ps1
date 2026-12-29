@@ -41,7 +41,7 @@ try {
     }
 
     Write-Host "`n[4/5] Preparing storage..." -ForegroundColor Cyan
-    if (-not (Test-Path "public\storage")) {
+    if (-not (Test-Path "public_html\storage")) {
         php artisan storage:link
     }
     php artisan optimize:clear

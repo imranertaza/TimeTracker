@@ -145,7 +145,7 @@ Staff Windows PCs                     Office server / NAS
    php artisan db:seed --force
    php artisan optimize
    ```
-4. Point Apache/Nginx at `web/public` and enable HTTPS.
+4. Point Apache/Nginx at `web/public_html` and enable HTTPS.
 5. On each staff PC, sign in to the desktop app with the server URL:
    ```
    https://tracker.your-office.com/api/v1

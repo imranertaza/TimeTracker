@@ -23,7 +23,11 @@ class DatabaseSeeder extends Seeder
             );
         }
 
-        User::query()->updateOrCreate(
+        if (User::query()->exists()) {
+            return;
+        }
+
+        User::query()->firstOrCreate(
             ['email' => 'admin@officetracker.test'],
             [
                 'name' => 'Office Admin',
@@ -34,7 +38,7 @@ class DatabaseSeeder extends Seeder
             ],
         );
 
-        User::query()->updateOrCreate(
+        User::query()->firstOrCreate(
             ['email' => 'manager@officetracker.test'],
             [
                 'name' => 'Office Manager',
@@ -45,7 +49,7 @@ class DatabaseSeeder extends Seeder
             ],
         );
 
-        User::query()->updateOrCreate(
+        User::query()->firstOrCreate(
             ['email' => 'staff@officetracker.test'],
             [
                 'name' => 'Demo Staff',
@@ -56,7 +60,7 @@ class DatabaseSeeder extends Seeder
             ],
         );
 
-        User::query()->updateOrCreate(
+        User::query()->firstOrCreate(
             ['email' => 'staff2@officetracker.test'],
             [
                 'name' => 'Second Staff',
