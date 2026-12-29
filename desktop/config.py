@@ -5,6 +5,7 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 try:
@@ -17,6 +18,38 @@ except Exception:  # pragma: no cover - Windows fallback when tzdata is unavaila
 APP_NAME = "Office Time Tracker"
 APP_VERSION = "1.0.0"
 
+
+@lru_cache(maxsize=1)
+def device_id() -> str:
+    """Return a stable identifier for this PC.
+
+    The server binds an account's desktop login to this value so the same
+    account cannot be used on two computers at once. Windows' MachineGuid is
+    preferred because it survives reinstalling the tracker; other platforms
+    fall back to a hash of hostname and MAC address.
+    """
+    if os.name == "nt":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography"
+            ) as key:
+                value, _ = winreg.QueryValueEx(key, "MachineGuid")
+                value = str(value).strip()
+                if value:
+                    return value
+        except Exception:
+            pass
+
+    import hashlib
+    import platform
+    import uuid
+
+    raw = f"{platform.node()}|{uuid.getnode()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
 ROOT_DIR = Path(__file__).resolve().parent
 ICON_PATH = ROOT_DIR / "assets" / "app.ico"
 
@@ -27,7 +60,13 @@ def _data_dir() -> Path:
     local = os.environ.get("LOCALAPPDATA")
     if local:
         return Path(local) / "OfficeTimeTracker"
-    return ROOT_DIR / "data"
+    if os.name == "nt":
+        return ROOT_DIR / "data"
+    # Linux/Ubuntu: keep user data in the XDG data directory so an installed
+    # package under /opt never needs write access to its application folder.
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_data).expanduser() if xdg_data else Path.home() / ".local" / "share"
+    return base / "OfficeTimeTracker"
 
 DATA_DIR = _data_dir()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -37,7 +76,7 @@ SCREENSHOT_DIR = DATA_DIR / "screenshots"
 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 LOG_PATH = DATA_DIR / "tracker.log"
 
-DEFAULT_API_URL = os.environ.get("OTT_API_URL", "http://127.0.0.1:8000/api/v1")
+DEFAULT_API_URL = os.environ.get("OTT_API_URL", "https://hrm.rilosoft.com/api/v1")
 
 WORK_WINDOWS: tuple[tuple[time, time], ...] = (
     (time(9, 0), time(13, 15)),
@@ -162,6 +201,43 @@ def is_within_work_window(at: datetime | None = None) -> bool:
     return schedule_status(at).is_open
 
 
+def window_session_bounds(at: datetime | None = None) -> tuple[datetime, datetime]:
+    """Local Dhaka bounds of the office window used for window-session totals.
+
+    While a window is open its own bounds are returned. Between windows the
+    most recent window that already ended today is kept so the completed
+    window-session total stays visible; before the first window of the day the
+    upcoming first window is returned with zero totals.
+    """
+    local = to_local(at or utc_now())
+    today = local.date()
+    current = local.time()
+
+    for start, end in WORK_WINDOWS:
+        if start <= current < end:
+            return (
+                datetime.combine(today, start, tzinfo=DHAKA_TZ),
+                datetime.combine(today, end, tzinfo=DHAKA_TZ),
+            )
+
+    ended = [(start, end) for start, end in WORK_WINDOWS if end <= current]
+    if ended:
+        start, end = max(ended, key=lambda item: item[1])
+        return (
+            datetime.combine(today, start, tzinfo=DHAKA_TZ),
+            datetime.combine(today, end, tzinfo=DHAKA_TZ),
+        )
+
+    if WORK_WINDOWS:
+        start, end = min(WORK_WINDOWS, key=lambda item: item[0])
+        return (
+            datetime.combine(today, start, tzinfo=DHAKA_TZ),
+            datetime.combine(today, end, tzinfo=DHAKA_TZ),
+        )
+    start = datetime.combine(today, time(0, 0), tzinfo=DHAKA_TZ)
+    return start, start + timedelta(days=1)
+
+
 def _parse_window_time(value: object) -> time | None:
     if value is None:
         return None
@@ -283,13 +359,15 @@ def load_saved_schedule(db: object) -> bool:
 
 def schedule_windows_label() -> str:
     return "  ·  ".join(
-        f"{start.strftime('%H:%M')}–{end.strftime('%H:%M')}" for start, end in WORK_WINDOWS
+        f"{start.strftime('%I:%M %p').lstrip('0')}–{end.strftime('%I:%M %p').lstrip('0')}"
+        for start, end in WORK_WINDOWS
     )
 
 
 def schedule_windows_multiline() -> str:
     return "\n".join(
-        f"{start.strftime('%H:%M')} – {end.strftime('%H:%M')}" for start, end in WORK_WINDOWS
+        f"{start.strftime('%I:%M %p').lstrip('0')} – {end.strftime('%I:%M %p').lstrip('0')}"
+        for start, end in WORK_WINDOWS
     )
 
 

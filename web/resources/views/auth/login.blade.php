@@ -55,12 +55,6 @@
             </div>
             <button class="button w-full" type="submit">Sign in to dashboard</button>
         </form>
-
-        <div class="demo-box">
-            <strong>Demo accounts</strong><br>
-            Admin: admin@officetracker.test / Admin@12345<br>
-            Staff: staff@officetracker.test / Staff@12345
-        </div>
     </section>
 </div>
 @endsection

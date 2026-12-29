@@ -14,14 +14,16 @@ log = logging.getLogger(__name__)
 
 
 class SyncService:
-    def __init__(self, db: Database, on_schedule_change=None):
+    def __init__(self, db: Database, on_schedule_change=None, on_auth_error=None):
         self.db = db
         self.on_schedule_change = on_schedule_change
+        self.on_auth_error = on_auth_error
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._status_lock = threading.Lock()
+        self._last_auth_error_token: str | None = None
         self.online = False
         self.last_sync_at: datetime | None = None
         self.last_error: str | None = None
@@ -62,6 +64,7 @@ class SyncService:
     def sync_once(self) -> None:
         if not self._lock.acquire(blocking=False):
             return
+        token = None
         try:
             token = self.db.get_setting("api_token")
             api_url = self.db.get_setting("api_url")
@@ -90,6 +93,8 @@ class SyncService:
                 self._set_status(True, "Connected.")
         except ApiError as exc:
             self._set_status(False, str(exc), error=True)
+            if exc.is_auth_error:
+                self._notify_auth_error(token, str(exc))
         except Exception as exc:  # pragma: no cover
             log.exception("Unexpected sync error")
             self._set_status(False, f"Sync error: {exc}", error=True)
@@ -171,6 +176,19 @@ class SyncService:
             self.on_schedule_change(schedule)
         except Exception:  # pragma: no cover - defensive
             log.exception("Schedule change notification failed")
+
+    def _notify_auth_error(self, token: str | None, message: str) -> None:
+        """Tell the UI that this desktop's token was revoked/replaced."""
+        if not token or not self.on_auth_error:
+            return
+        with self._status_lock:
+            if self._last_auth_error_token == token:
+                return
+            self._last_auth_error_token = token
+        try:
+            self.on_auth_error(token, message)
+        except Exception:  # pragma: no cover - defensive
+            log.exception("Auth error notification failed")
 
     def _set_status(self, online: bool, message: str, error: bool = False) -> None:
         with self._status_lock:

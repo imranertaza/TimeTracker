@@ -20,6 +20,9 @@ Built for an office in **Dhaka, Bangladesh (Asia/Dhaka, UTC+6)**.
   - The admin can change the global windows or give any staff member a custom office time from the web panel.
   - Any number of windows can be added with **+ Add window** on the settings or staff form.
 - Automatically stops the session when the current office window closes.
+- **Computer lock:** when Windows is locked while a normal work session is active (Win+L or automatic lock), the session stops immediately. After unlocking, tracking stays stopped until the staff member presses **Start tracking** again; window-session totals continue from the saved sessions. Locking during **away mode** or a **namaz/toilet break** does not stop tracking: away time keeps counting, and a break stops automatically only when its allowance ends.
+- **PC restart:** if the PC restarts while a normal work session is active, the open session is closed at the last saved moment and tracking does **not** auto-start when the tracker opens again. The auto-stop alert appears and staff press **Start tracking** to continue. Open breaks stay paused (and still stop when the allowance ends) and away mode still keeps recovering while the PC was off.
+- **Auto-stop alert:** when tracking stops automatically (inactivity stop timer, office hours ending, computer locked, computer restarted, or a break running past its allowance), the window/taskbar icon turns red, the taskbar button flashes, a sound plays, and a popup notice shows the reason with the saved totals. The icon returns to normal when a new session starts.
 - Counts **every keyboard press and mouse click** (counts only — no key content is stored).
 - Tracks the **wall clock exactly**: the seconds are split over the real minute boundaries, so the tracked total always matches the time the session was open.
 - Uses the Windows last-input timer to detect inactivity.
@@ -71,6 +74,8 @@ D:\python_software\scripts\start_demo.bat
 
 This starts the local Laravel server at `http://127.0.0.1:8000` and opens the Python tracker.
 
+The web panel stores its data in **MySQL** (database `office_tracker` on `127.0.0.1:3306`; XAMPP's default `root` user with no password). `start_demo.bat` starts MySQL automatically when it is not already running. The connection settings live in `web/.env`.
+
 ### Demo accounts
 
 | Role | Email | Password |
@@ -88,7 +93,7 @@ This starts the local Laravel server at `http://127.0.0.1:8000` and opens the Py
 powershell -ExecutionPolicy Bypass -File D:\python_software\scripts\setup_windows.ps1
 ```
 
-The setup script installs Python packages, Laravel dependencies, prepares the database and installs Windows auto-start.
+The setup script installs Python packages and Laravel dependencies, creates the MySQL database, runs the migrations and installs Windows auto-start.
 
 To install auto-start without the local web server (recommended when Laravel is hosted on a central server):
 
@@ -112,7 +117,7 @@ For a real office, run Laravel on **one central server** and install only the Py
 Staff Windows PCs                     Office server / NAS
 ┌─────────────────────┐               ┌──────────────────────────┐
 │ Python tracker      │  HTTPS/API    │ Laravel 11 web panel     │
-│ SQLite offline queue│ ────────────► │ MySQL / SQLite database  │
+│ SQLite offline queue│ ────────────► │ MySQL database           │
 │ Screenshots + time  │               │ Admin + staff dashboards │
 └─────────────────────┘               └──────────────────────────┘
 ```
@@ -413,6 +418,18 @@ Desktop logs:
 
 ```
 %LOCALAPPDATA%\OfficeTimeTracker\tracker.log
+```
+
+Web database (MySQL):
+
+```bat
+C:\xampp\mysql\bin\mysql.exe -u root office_tracker
+```
+
+Back up the web database:
+
+```bat
+C:\xampp\mysql\bin\mysqldump.exe -u root office_tracker > office_tracker.sql
 ```
 
 Local tracker database:

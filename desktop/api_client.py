@@ -11,6 +11,8 @@ import uuid as uuid_module
 from pathlib import Path
 from typing import Any
 
+from config import device_id as current_device_id
+
 
 class ApiError(Exception):
     def __init__(self, message: str, status: int | None = None, payload: dict | None = None):
@@ -24,10 +26,17 @@ class ApiError(Exception):
 
 
 class ApiClient:
-    def __init__(self, base_url: str, token: str | None = None, timeout: int = 18):
+    def __init__(
+        self,
+        base_url: str,
+        token: str | None = None,
+        timeout: int = 18,
+        device_id: str | None = None,
+    ):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.device_id = device_id or current_device_id()
 
     # ------------------------------------------------------------------ plumbing
     def _url(self, path: str) -> str:
@@ -35,7 +44,7 @@ class ApiClient:
 
     def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
         body = None
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json", "X-Device-Id": self.device_id}
         if payload is not None:
             body = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -64,11 +73,22 @@ class ApiClient:
             raise ApiError(f"Cannot reach the office server: {exc}", None) from exc
 
     # ------------------------------------------------------------------ auth
-    def login(self, email: str, password: str, device_name: str) -> dict:
+    def login(
+        self,
+        email: str,
+        password: str,
+        device_name: str,
+        device_id: str | None = None,
+    ) -> dict:
         data = self._request(
             "POST",
             "auth/login",
-            {"email": email, "password": password, "device_name": device_name},
+            {
+                "email": email,
+                "password": password,
+                "device_name": device_name,
+                "device_id": device_id or self.device_id,
+            },
         )
         self.token = data.get("token")
         return data
@@ -168,6 +188,7 @@ class ApiClient:
             "Accept": "application/json",
             "Content-Type": f"multipart/form-data; boundary={boundary}",
             "Content-Length": str(len(body)),
+            "X-Device-Id": self.device_id,
         }
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"

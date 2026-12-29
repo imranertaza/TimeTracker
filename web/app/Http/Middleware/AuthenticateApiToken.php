@@ -27,6 +27,17 @@ class AuthenticateApiToken
             return response()->json(['message' => 'Invalid or expired authentication token.'], 401);
         }
 
+        $tokenDeviceId = trim((string) ($user->api_device_id ?? ''));
+        if ($tokenDeviceId !== '') {
+            $requestDeviceId = trim((string) $request->header('X-Device-Id', ''));
+            if ($requestDeviceId === '' || ! hash_equals($tokenDeviceId, $requestDeviceId)) {
+                return response()->json([
+                    'message' => 'This account is now active on another device. Please sign in again on this PC.',
+                    'code' => 'device_replaced',
+                ], 401);
+            }
+        }
+
         $now = now();
 
         // The desktop app polls the live settings endpoint every couple of

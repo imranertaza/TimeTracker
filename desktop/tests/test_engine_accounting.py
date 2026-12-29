@@ -487,6 +487,126 @@ def test_sync_payload_includes_away_fields() -> None:
     )
 
 
+def test_idle_stops_and_active_resumes_on_input() -> None:
+    print("\n-- idle / active switching --")
+    from types import SimpleNamespace
+
+    db = Database()
+    engine = TrackingEngine(db)
+    start = datetime(2026, 11, 11, 4, 0, 0, tzinfo=timezone.utc)
+
+    class Clock:
+        def __init__(self):
+            self.t = start
+            self.mono = 1000.0
+
+        def utc_now(self):
+            return self.t
+
+        def monotonic(self):
+            return self.mono
+
+        def advance(self, seconds: float) -> None:
+            self.t = self.t + timedelta(seconds=seconds)
+            self.mono += seconds
+
+    clock = Clock()
+
+    class StubWindowsIdle:
+        """Simulates the OS last-input timer resetting on a real click/key."""
+
+        def __init__(self):
+            self.last_input = start
+
+        def seconds(self):
+            return max(0.0, (clock.t - self.last_input).total_seconds())
+
+        def press(self):
+            self.last_input = clock.t
+
+    original_window_check = engine_module.is_within_work_window
+    original_now = engine_module.utc_now
+    original_time = engine_module.time
+    original_idle = config_module.IDLE_THRESHOLD_SECONDS
+    original_stop = config_module.STOP_AFTER_SECONDS
+    engine_module.is_within_work_window = lambda at=None: True
+    engine_module.utc_now = clock.utc_now
+    engine_module.time = SimpleNamespace(monotonic=clock.monotonic)
+    engine._win_idle = StubWindowsIdle()
+    config_module.IDLE_THRESHOLD_SECONDS = 2
+    config_module.STOP_AFTER_SECONDS = 0
+
+    try:
+        db.create_session("idle-toggle", iso_utc(start), "test-pc")
+        with engine._lock:
+            engine.state = "running"
+            engine.session_uuid = "idle-toggle"
+            engine.started_at = start
+            engine.ended_at = None
+            engine.active_seconds = 0
+            engine.idle_seconds = 0
+            engine.away_seconds = 0
+            engine.break_seconds = 0
+            engine._current_minute = minute_iso(start)
+            engine._minutes.clear()
+            engine._minutes[engine._current_minute] = engine._blank_minute()
+            engine._last_tick = clock.mono
+            engine._last_tick_wall = start
+            engine._partial_second = 0.0
+            engine._last_input = start
+            engine.next_screenshot_at = None
+
+        # 2s active, then 2s idle.
+        for _ in range(4):
+            clock.advance(1)
+            engine.tick()
+        check("active starts", engine.active_seconds, 2)
+        check("idle starts after threshold", engine.idle_seconds, 2)
+        check("snapshot reports idle", engine.snapshot()["is_idle"], True)
+
+        # OS-level input with no pynput hook callback must end idle.
+        clock.advance(1)
+        engine._win_idle.press()
+        engine.tick()
+        active_before = engine.active_seconds
+        idle_before = engine.idle_seconds
+        check("input ends idle in snapshot", engine.snapshot()["is_idle"], False)
+        clock.advance(1)
+        engine.tick()
+        check("active time resumes after input", engine.active_seconds, active_before + 1)
+        check("idle time stops after input", engine.idle_seconds, idle_before)
+
+        # Stay active for one more second, then go idle again.
+        clock.advance(1)
+        engine.tick()
+        active_peak = engine.active_seconds
+        idle_peak = engine.idle_seconds
+        clock.advance(1)
+        engine.tick()
+        clock.advance(1)
+        engine.tick()
+        check("active time stops when idle again", engine.active_seconds, active_peak)
+        check("idle time resumes after threshold", engine.idle_seconds, idle_peak + 2)
+
+        # A hook key press also switches idle back to active.
+        clock.advance(1)
+        engine.record_key()
+        idle_before_key = engine.idle_seconds
+        active_before_key = engine.active_seconds
+        clock.advance(1)
+        engine.tick()
+        check("keypress stops idle", engine.idle_seconds, idle_before_key)
+        check("keypress restarts active", engine.active_seconds, active_before_key + 1)
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        engine_module.utc_now = original_now
+        engine_module.time = original_time
+        config_module.IDLE_THRESHOLD_SECONDS = original_idle
+        config_module.STOP_AFTER_SECONDS = original_stop
+        engine.stop_session("test cleanup")
+        db.close()
+
+
 def test_door_opening_api_calls() -> None:
     print("\n-- door-open api --")
     captured: list[tuple] = []
@@ -504,6 +624,271 @@ def test_door_opening_api_calls() -> None:
     check("today uses the today endpoint", captured[1][:2], ("GET", "door-openings/today"))
 
 
+def test_auto_stop_events_are_recorded() -> None:
+    print("\n-- auto-stop alerts --")
+    db = Database()
+    engine = TrackingEngine(db)
+    now = utc_now()
+
+    class NoIdle:
+        def seconds(self):
+            return None
+
+    original_window_check = engine_module.is_within_work_window
+    original_idle = config_module.IDLE_THRESHOLD_SECONDS
+    original_stop = config_module.STOP_AFTER_SECONDS
+    engine_module.is_within_work_window = lambda at=None: True
+    engine._win_idle = NoIdle()
+    config_module.IDLE_THRESHOLD_SECONDS = 0
+    config_module.STOP_AFTER_SECONDS = 60
+
+    try:
+        # Inactivity timeout records an alert event with the saved totals.
+        db.create_session("alerts-inactivity", iso_utc(now), "test-pc")
+        with engine._lock:
+            engine.state = "running"
+            engine.session_uuid = "alerts-inactivity"
+            engine.started_at = now - timedelta(minutes=5)
+            engine.ended_at = None
+            engine.active_seconds = 0
+            engine.idle_seconds = 0
+            engine.away_seconds = 0
+            engine.break_seconds = 0
+            engine.away = False
+            engine._current_minute = minute_iso(now)
+            engine._minutes.clear()
+            engine._minutes[engine._current_minute] = engine._blank_minute()
+            engine._last_tick = time.monotonic() - 2
+            engine._last_tick_wall = now - timedelta(seconds=2)
+            engine._partial_second = 0.0
+            engine._last_input = now - timedelta(minutes=5)
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check("inactivity emits one alert event", len(events), 1)
+        check(
+            "inactivity alert reason",
+            events[0]["reason"] if events else None,
+            "Inactivity timeout",
+        )
+        check("alert event carries saved totals", "active_seconds" in (events[0] if events else {}), True)
+        check("alert events are consumed once", engine.consume_auto_stops(), [])
+
+        # Manual stop does not create an auto-stop alert.
+        check("session starts for manual stop", engine.start_session(), True)
+        engine.stop_session()
+        check("manual stop emits no alert", engine.consume_auto_stops(), [])
+
+        # Break allowance expiry records an alert event.
+        check("session starts for break test", engine.start_session(), True)
+        check("break starts", engine.start_break("toilet"), True)
+        with engine._lock:
+            engine.break_ends_at = utc_now() - timedelta(seconds=1)
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check(
+            "break expiry alert reason",
+            events[0]["reason"] if events else None,
+            "Break allowance ended",
+        )
+
+        # Office hours ending records an alert event.
+        check("session starts for office hours test", engine.start_session(), True)
+        engine_module.is_within_work_window = lambda at=None: False
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check(
+            "office hours alert reason",
+            events[0]["reason"] if events else None,
+            "Office hours ended",
+        )
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        config_module.IDLE_THRESHOLD_SECONDS = original_idle
+        config_module.STOP_AFTER_SECONDS = original_stop
+        db.close()
+
+
+def test_window_session_totals_continue_across_start_stop() -> None:
+    print("\n-- window session totals --")
+    saved_windows = config_module.WORK_WINDOWS
+    config_module.WORK_WINDOWS = (
+        (config_module.time(9, 0), config_module.time(13, 15)),
+        (config_module.time(14, 15), config_module.time(18, 30)),
+    )
+    try:
+        morning = datetime(2026, 12, 27, 11, 0, tzinfo=config_module.DHAKA_TZ)
+        between = datetime(2026, 12, 27, 13, 45, tzinfo=config_module.DHAKA_TZ)
+        afternoon = datetime(2026, 12, 27, 15, 0, tzinfo=config_module.DHAKA_TZ)
+        before = datetime(2026, 12, 27, 8, 0, tzinfo=config_module.DHAKA_TZ)
+        w_start, w_end = config_module.window_session_bounds(morning)
+        check("morning window bounds", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (9, 0, 13, 15))
+        w_start, w_end = config_module.window_session_bounds(between)
+        check("between windows keeps last window", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (9, 0, 13, 15))
+        w_start, w_end = config_module.window_session_bounds(afternoon)
+        check("afternoon window bounds", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (14, 15, 18, 30))
+        w_start, w_end = config_module.window_session_bounds(before)
+        check("before first window uses first window", (w_start.hour, w_start.minute, w_end.hour, w_end.minute), (9, 0, 13, 15))
+    finally:
+        config_module.WORK_WINDOWS = saved_windows
+
+    db = Database(Path(tempfile.mkdtemp(prefix="ott-window-test-")) / "tracker.db")
+    engine = TrackingEngine(db)
+    original_window_check = engine_module.is_within_work_window
+    engine_module.is_within_work_window = lambda at=None: True
+    try:
+        start, _end = config_module.window_session_bounds()
+        db.create_session("window-prior", iso_utc(start + timedelta(seconds=60)), "test-pc")
+        db.update_session(
+            "window-prior",
+            status="stopped",
+            ended_at=iso_utc(start + timedelta(minutes=5)),
+            active_seconds=120,
+            idle_seconds=45,
+            away_seconds=10,
+            break_seconds=20,
+        )
+
+        snap = engine.snapshot()
+        check("window prior active is shown while stopped", snap["window_active_seconds"], 120)
+        check("window prior idle is shown while stopped", snap["window_idle_seconds"], 45)
+
+        check("new session starts inside the same window", engine.start_session(), True)
+        with engine._lock:
+            engine.active_seconds = 30
+            engine.idle_seconds = 15
+        snap = engine.snapshot()
+        check("window active continues across restart", snap["window_active_seconds"], 150)
+        check("window idle continues across restart", snap["window_idle_seconds"], 60)
+        check("current session active stays separate", snap["active_seconds"], 30)
+        check("current session idle stays separate", snap["idle_seconds"], 15)
+
+        engine.stop_session("test cleanup", account=False)
+        snap = engine.snapshot()
+        check("window totals stay after stop", snap["window_active_seconds"], 150)
+        check("window idle stays after stop", snap["window_idle_seconds"], 60)
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        try:
+            engine.stop_session("test cleanup")
+        except Exception:
+            pass
+        db.close()
+
+
+def test_workstation_lock_stops_tracking() -> None:
+    print("\n-- workstation lock --")
+    saved_windows = config_module.WORK_WINDOWS
+    config_module.WORK_WINDOWS = (
+        (config_module.time(0, 0), config_module.time(23, 59)),
+    )
+    db = Database(Path(tempfile.mkdtemp(prefix="ott-lock-test-")) / "tracker.db")
+    engine = TrackingEngine(db)
+    original_window_check = engine_module.is_within_work_window
+    engine_module.is_within_work_window = lambda at=None: True
+
+    class NoIdle:
+        def seconds(self):
+            return None
+
+    engine._win_idle = NoIdle()
+    try:
+        check("session starts before lock", engine.start_session(), True)
+        with engine._lock:
+            engine.active_seconds = 45
+            engine.idle_seconds = 10
+        check("lock stops active session", engine.stop_for_workstation_lock(), True)
+        snap = engine.snapshot()
+        check("tracking is stopped after lock", snap["state"], "idle")
+        check("no live session after lock", snap["session_uuid"], None)
+        check("no open session row after lock", db.get_open_session(), None)
+        events = engine.consume_auto_stops()
+        check("lock emits one alert event", len(events), 1)
+        check("lock alert reason", events[0]["reason"] if events else None, "Computer locked")
+        check("saved active total includes time before lock", events[0]["active_seconds"] >= 45 if events else False, True)
+        check("second lock while idle does nothing", engine.stop_for_workstation_lock(), False)
+        check("no extra alert when already idle", engine.consume_auto_stops(), [])
+
+        check("new session starts after unlock and Start", engine.start_session(), True)
+        snap = engine.snapshot()
+        check("window active continues after lock restart", snap["window_active_seconds"] >= 45, True)
+        check("window idle continues after lock restart", snap["window_idle_seconds"] >= 10, True)
+
+        # Locking during away mode keeps counting: working away from the PC.
+        engine.set_away(True)
+        check("lock does not stop away session", engine.stop_for_workstation_lock(), False)
+        snap = engine.snapshot()
+        check("away session stays running after lock", snap["state"], "running")
+        check("away mode stays on after lock", snap["away"], True)
+        check("away lock emits no alert", engine.consume_auto_stops(), [])
+        engine.set_away(False)
+
+        # Locking during a namaz/toilet break keeps the break running until
+        # its allowance ends, which still stops tracking automatically.
+        check("break starts before lock", engine.start_break("asor"), True)
+        check("lock does not stop break session", engine.stop_for_workstation_lock(), False)
+        snap = engine.snapshot()
+        check("break stays paused after lock", snap["state"], "on_break")
+        check("break lock emits no alert", engine.consume_auto_stops(), [])
+        with engine._lock:
+            engine.break_ends_at = utc_now() - timedelta(seconds=1)
+        engine.tick()
+        events = engine.consume_auto_stops()
+        check(
+            "break allowance still stops tracking after lock",
+            events[0]["reason"] if events else None,
+            "Break allowance ended",
+        )
+        check("break expiry leaves tracking stopped", engine.snapshot()["state"], "idle")
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        config_module.WORK_WINDOWS = saved_windows
+        try:
+            engine.stop_session("test cleanup")
+        except Exception:
+            pass
+        db.close()
+
+
+def test_restart_stops_active_session() -> None:
+    print("\n-- restart while active --")
+    db = Database(Path(tempfile.mkdtemp(prefix="ott-restart-test-")) / "tracker.db")
+    engine = TrackingEngine(db)
+    original_window_check = engine_module.is_within_work_window
+    engine_module.is_within_work_window = lambda at=None: True
+    try:
+        now = utc_now()
+        db.create_session("restart-active", iso_utc(now - timedelta(minutes=10)), "test-pc")
+        db.update_session(
+            "restart-active",
+            active_seconds=240,
+            idle_seconds=30,
+            away_seconds=15,
+            break_seconds=20,
+        )
+        last_saved = db.get_session("restart-active")["updated_at"]
+
+        check("active open session is not auto-resumed", engine.resume_if_possible(), False)
+        snap = engine.snapshot()
+        check("tracking stays stopped after restart", snap["state"], "idle")
+        check("no live session after restart", snap["session_uuid"], None)
+        row = db.get_session("restart-active")
+        check("open session is closed on restart", row["status"], "stopped")
+        check("restart stop uses last saved time", row["ended_at"], last_saved)
+        check("saved active total is kept", int(row["active_seconds"]), 240)
+        check("window active total continues after restart", snap["window_active_seconds"], 240)
+
+        events = engine.consume_auto_stops()
+        check("restart emits one alert event", len(events), 1)
+        check("restart alert reason", events[0]["reason"] if events else None, "Computer restarted")
+        check("restart alert carries saved totals", events[0]["active_seconds"] if events else None, 240)
+
+        check("session can still be started manually", engine.start_session(), True)
+        engine.stop_session("test cleanup")
+    finally:
+        engine_module.is_within_work_window = original_window_check
+        db.close()
+
+
 if __name__ == "__main__":
     test_durations_keep_their_seconds()
     test_engine_counts_the_wall_clock()
@@ -515,6 +900,11 @@ if __name__ == "__main__":
     test_away_mode_bypasses_inactivity_stop()
     test_restart_recovers_away_time()
     test_sync_payload_includes_away_fields()
+    test_idle_stops_and_active_resumes_on_input()
+    test_auto_stop_events_are_recorded()
+    test_window_session_totals_continue_across_start_stop()
+    test_workstation_lock_stops_tracking()
+    test_restart_stops_active_session()
     test_door_opening_api_calls()
 
     print()

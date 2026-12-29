@@ -24,6 +24,7 @@ from config import (
     schedule_status,
     to_local,
     utc_now,
+    window_session_bounds,
 )
 from database import Database
 
@@ -93,6 +94,7 @@ class TrackingEngine:
         self.db = db
         self._lock = threading.RLock()
         self._messages: deque[str] = deque(maxlen=80)
+        self._auto_stops: list[dict] = []
 
         self.state = "idle"  # idle | running | on_break
         self.session_uuid: str | None = None
@@ -143,6 +145,33 @@ class TrackingEngine:
             self._messages.clear()
         return messages
 
+    def consume_auto_stops(self) -> list[dict]:
+        """Return and clear automatic stop events for the UI to announce."""
+        with self._lock:
+            events = list(self._auto_stops)
+            self._auto_stops.clear()
+        return events
+
+    def _record_auto_stop(
+        self,
+        reason: str,
+        now: datetime,
+        active_seconds: float = 0,
+        idle_seconds: float = 0,
+        away_seconds: float = 0,
+        break_seconds: float = 0,
+    ) -> None:
+        self._auto_stops.append(
+            {
+                "reason": reason,
+                "at": iso_utc(now),
+                "active_seconds": int(active_seconds),
+                "idle_seconds": int(idle_seconds),
+                "away_seconds": int(away_seconds),
+                "break_seconds": int(break_seconds),
+            }
+        )
+
     # ------------------------------------------------------------------ listeners
     def start_listeners(self) -> None:
         if not PYNPUT_AVAILABLE or self._running_listeners:
@@ -188,6 +217,14 @@ class TrackingEngine:
     def _record_event(self, field: str) -> None:
         now = utc_now()
         with self._lock:
+            if self.state == "running" and self.session_uuid and not self.away:
+                # Close the idleness segment at the exact input moment before
+                # resetting the idle timer. Activity has resumed right now, so
+                # the time before this input is billed as idle if we were
+                # already past the idle threshold and the time after it will
+                # be billed as active.
+                was_idle = self._is_idle_at(now)
+                self._account_time(now, idle_override=was_idle)
             self._last_input = now
             if self.state != "running" or not self.session_uuid:
                 return
@@ -236,7 +273,12 @@ class TrackingEngine:
             self.emit("Time tracking started. Dhaka office window is open.")
             return True
 
-    def stop_session(self, reason: str = "Stopped by staff", account: bool = True) -> None:
+    def stop_session(
+        self,
+        reason: str = "Stopped by staff",
+        account: bool = True,
+        auto: bool = False,
+    ) -> None:
         with self._lock:
             if self.state not in ("running", "on_break") or not self.session_uuid:
                 return
@@ -273,13 +315,38 @@ class TrackingEngine:
             self.away = False
             self._minutes.clear()
             self._current_minute = None
+            if auto:
+                self._record_auto_stop(
+                    reason,
+                    now,
+                    self.active_seconds,
+                    self.idle_seconds,
+                    self.away_seconds,
+                    self.break_seconds,
+                )
 
-    def _stop_open_row(self, row) -> None:
-        now = iso_utc(utc_now())
+    def stop_for_workstation_lock(self) -> bool:
+        """Stop an active work session when Windows locks the PC.
+
+        Locking must not stop tracking while the staff member is working away
+        from the PC (away mode) or on a namaz/toilet break: away time keeps
+        counting, and a break keeps its own allowance timer so it stops when
+        the allowance ends. Only a normal active session is stopped
+        immediately. The session stays stopped after unlocking so the staff
+        member presses Start again, while window-session totals continue from
+        the saved sessions.
+        """
+        with self._lock:
+            if self.state != "running" or not self.session_uuid or self.away:
+                return False
+            self.stop_session("Computer locked", auto=True)
+            return True
+
+    def _stop_open_row(self, row, ended_at: str | None = None) -> None:
         self.db.update_session(
             row["uuid"],
             status="stopped",
-            ended_at=now,
+            ended_at=ended_at or iso_utc(utc_now()),
             away=0,
             stop_synced=0,
         )
@@ -292,13 +359,14 @@ class TrackingEngine:
 
         from config import parse_iso
 
+        now = utc_now()
         started = parse_iso(row["started_at"])
         if not started or to_local(started).date() != dhaka_now().date():
             self._stop_open_row(row)
             self.emit("A previous day's open session was closed.")
+            self._record_auto_stop("Previous day's open session closed", now)
             return False
 
-        now = utc_now()
         last_saved = parse_iso(row["updated_at"]) or started
         if last_saved < started:
             last_saved = started
@@ -347,6 +415,14 @@ class TrackingEngine:
                 "A break ran past its allowance while the tracker was closed. "
                 "Tracking stays stopped."
             )
+            self._record_auto_stop(
+                "Break allowance ended",
+                now,
+                row["active_seconds"] or 0,
+                row["idle_seconds"] or 0,
+                row["away_seconds"] or 0,
+                total_break,
+            )
             return False
 
         recovering_away = bool(row["away"]) and active_break is None
@@ -381,6 +457,14 @@ class TrackingEngine:
             if not is_within_work_window(now):
                 self._stop_open_row(row)
                 self.emit("A previous open session was closed because office hours ended.")
+                self._record_auto_stop(
+                    "Office hours ended",
+                    now,
+                    row["active_seconds"] or 0,
+                    row["idle_seconds"] or 0,
+                    row["away_seconds"] or 0,
+                    row["break_seconds"] or 0,
+                )
                 return False
 
             if active_break is not None:
@@ -402,16 +486,40 @@ class TrackingEngine:
                     "Recovered an open break. Tracking is still paused; it stops "
                     "automatically when the allowance ends."
                 )
-            else:
-                self.state = "running"
-                if not self.away:
-                    self._schedule_next_screenshot(now, skip_current=False)
-                self.emit(
-                    "Recovered and resumed today's open tracking session in away mode."
-                    if self.away
-                    else "Recovered and resumed today's open tracking session."
-                )
+                return True
 
+            if not self.away:
+                # A normal active session left open by a PC restart, crash or
+                # forced close must not auto-start again when the tracker
+                # boots. Close it at the last saved moment and raise the usual
+                # auto-stop alert so the staff member presses Start again.
+                self._stop_open_row(row, iso_utc(last_saved))
+                self.session_uuid = None
+                self.started_at = None
+                self.ended_at = None
+                self.active_seconds = 0
+                self.idle_seconds = 0
+                self.away_seconds = 0
+                self.break_seconds = 0
+                self.state = "idle"
+                self._minutes.clear()
+                self._current_minute = None
+                self.emit(
+                    "Tracking was active when the PC restarted. "
+                    "Tracking stays stopped; press Start tracking to continue."
+                )
+                self._record_auto_stop(
+                    "Computer restarted",
+                    now,
+                    row["active_seconds"] or 0,
+                    row["idle_seconds"] or 0,
+                    row["away_seconds"] or 0,
+                    row["break_seconds"] or 0,
+                )
+                return False
+
+            self.state = "running"
+            self.emit("Recovered and resumed today's open tracking session in away mode.")
             return True
 
     # ------------------------------------------------------------------ breaks
@@ -452,7 +560,7 @@ class TrackingEngine:
                 # The staff member came back after the allowance: stop tracking
                 # instead of resuming the session.
                 self._finish_break_locked(now, auto=True, resume=False)
-                self.stop_session("Break allowance ended")
+                self.stop_session("Break allowance ended", auto=True)
             else:
                 self._finish_break_locked(now, auto=False)
 
@@ -500,10 +608,10 @@ class TrackingEngine:
             if self.state == "on_break":
                 if self._break_is_overdue(now):
                     self._finish_break_locked(now, auto=True, resume=False)
-                    self.stop_session("Break allowance ended")
+                    self.stop_session("Break allowance ended", auto=True)
                     return
                 if not is_within_work_window(now):
-                    self.stop_session("Office hours ended")
+                    self.stop_session("Office hours ended", auto=True)
                 return
 
             if self.state != "running" or not self.session_uuid:
@@ -516,7 +624,7 @@ class TrackingEngine:
                     self._account_time(now, away_override=True)
                     self._flush_finished_minutes()
                     self._persist_current_locked(now, force=True)
-                self.stop_session("Office hours ended", account=False)
+                self.stop_session("Office hours ended", account=False, auto=True)
                 return
 
             # Away mode deliberately bypasses the inactivity stop timer. The
@@ -574,7 +682,7 @@ class TrackingEngine:
 
         self._account_time(cutoff, idle_override=self._idle_time_enabled(), away_override=False)
         self._flush_finished_minutes()
-        self.stop_session("Inactivity timeout", account=False)
+        self.stop_session("Inactivity timeout", account=False, auto=True)
 
     def _account_time(
         self,
@@ -619,22 +727,26 @@ class TrackingEngine:
             return
         self._partial_second -= whole
 
+        previous_anchor = self._last_input
+        new_anchor = previous_anchor
         if idle_override is None:
-            idle = (
-                self._idle_time_enabled()
-                and self._idle_age(now) > config.IDLE_THRESHOLD_SECONDS
-            )
-        else:
-            idle = idle_override
-        cursor = wall_start.replace(microsecond=0)
-        remaining = whole
+            # Keep the last-input anchor in step with the OS timer. A real
+            # click/keypress resets it even when the pynput hook missed the
+            # event, so idle stops and active time starts again.
+            new_anchor = self._sync_last_input(now)
 
-        while remaining > 0:
-            bucket = minute_iso(cursor)
-            take = min(remaining, 60 - cursor.second)
-            self._add_to_bucket(bucket, take, idle)
-            remaining -= take
-            cursor = cursor + timedelta(seconds=take)
+        cursor = wall_start.replace(microsecond=0)
+        for _ in range(whole):
+            bucket_end = cursor + timedelta(seconds=1)
+            if idle_override is not None:
+                idle = idle_override
+            else:
+                # Seconds before a newly detected input use the old input
+                # anchor; seconds at/after it are active again.
+                anchor = new_anchor if bucket_end > new_anchor else previous_anchor
+                idle = self._is_idle_at(bucket_end, anchor)
+            self._add_to_bucket(minute_iso(cursor), 1, idle)
+            cursor = bucket_end
 
     def _account_away_time(self, now: datetime) -> None:
         """Bill the wall-clock gap as away time, counting only office seconds."""
@@ -698,11 +810,35 @@ class TrackingEngine:
         }
 
     def _idle_age(self, now: datetime) -> float:
-        hook_age = max(0.0, (now - self._last_input).total_seconds())
+        """Seconds since the last real input.
+
+        The OS last-input timer is authoritative when available because it
+        resets on every mouse/keyboard event. The hook timestamp is only a
+        fallback; taking the larger of the two would pin the age forever when
+        the pynput hook is unavailable or misses an event.
+        """
         windows_age = self._win_idle.seconds()
-        if windows_age is None:
-            return hook_age
-        return max(hook_age, windows_age)
+        if windows_age is not None:
+            return max(0.0, windows_age)
+        return max(0.0, (now - self._last_input).total_seconds())
+
+    def _sync_last_input(self, now: datetime) -> datetime:
+        """Move the input anchor forward when the OS timer reports new input."""
+        windows_age = self._win_idle.seconds()
+        if windows_age is not None:
+            detected = now - timedelta(seconds=max(0.0, windows_age))
+            if detected > now:
+                detected = now
+            if detected > self._last_input:
+                self._last_input = detected
+        return self._last_input
+
+    def _is_idle_at(self, moment: datetime, anchor: datetime | None = None) -> bool:
+        """Whether ``moment`` falls after the idle threshold past ``anchor``."""
+        if not self._idle_time_enabled():
+            return False
+        last_input = self._last_input if anchor is None else anchor
+        return (moment - last_input).total_seconds() > config.IDLE_THRESHOLD_SECONDS
 
     def set_away(self, away: bool) -> bool:
         """Turn away mode on/off for the active session.
@@ -854,6 +990,35 @@ class TrackingEngine:
                 else 0
             )
             idle_age = self._idle_age(now) if self.state == "running" else 0
+
+            window_start, window_end = window_session_bounds(now)
+            current_open = self.state in ("running", "on_break") and bool(self.session_uuid)
+            try:
+                base = self.db.window_summary(
+                    window_start,
+                    window_end,
+                    exclude_uuid=self.session_uuid if current_open else None,
+                )
+            except Exception:  # pragma: no cover - keep the UI alive on a DB hiccup
+                log.exception("Could not load window session totals")
+                base = {
+                    "active_seconds": 0,
+                    "idle_seconds": 0,
+                    "away_seconds": 0,
+                    "break_seconds": 0,
+                }
+            if current_open:
+                window_active = int(base["active_seconds"]) + int(self.active_seconds)
+                window_idle = int(base["idle_seconds"]) + int(self.idle_seconds)
+                window_away = int(base["away_seconds"]) + int(self.away_seconds)
+                window_break = int(base["break_seconds"]) + int(self.break_seconds)
+            else:
+                window_active = int(base["active_seconds"])
+                window_idle = int(base["idle_seconds"])
+                window_away = int(base["away_seconds"])
+                window_break = int(base["break_seconds"])
+            window_elapsed = window_active + window_idle + window_away
+
             return {
                 "state": self.state,
                 "session_uuid": self.session_uuid,
@@ -863,6 +1028,13 @@ class TrackingEngine:
                 "idle_seconds": self.idle_seconds,
                 "away_seconds": self.away_seconds,
                 "break_seconds": self.break_seconds,
+                "window_start": window_start,
+                "window_end": window_end,
+                "window_elapsed": window_elapsed,
+                "window_active_seconds": window_active,
+                "window_idle_seconds": window_idle,
+                "window_away_seconds": window_away,
+                "window_break_seconds": window_break,
                 "away": self.away,
                 "idle_age": idle_age,
                 "is_idle": (

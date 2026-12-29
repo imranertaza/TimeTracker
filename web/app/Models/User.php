@@ -40,6 +40,8 @@ class User extends Authenticatable
         'password',
         'remember_token',
         'api_token_hash',
+        'api_device_id',
+        'api_device_name',
     ];
 
     protected function casts(): array
@@ -175,16 +177,24 @@ class User extends Authenticatable
         return $this->hasPermission('manual_time.add');
     }
 
-    public function issueApiToken(): string
+    public function issueApiToken(?string $deviceId = null, ?string $deviceName = null): string
     {
         $token = Str::random(80);
-        $this->forceFill(['api_token_hash' => hash('sha256', $token)])->save();
+        $this->forceFill([
+            'api_token_hash' => hash('sha256', $token),
+            'api_device_id' => $deviceId,
+            'api_device_name' => $deviceName,
+        ])->save();
 
         return $token;
     }
 
     public function revokeApiToken(): void
     {
-        $this->forceFill(['api_token_hash' => null])->save();
+        $this->forceFill([
+            'api_token_hash' => null,
+            'api_device_id' => null,
+            'api_device_name' => null,
+        ])->save();
     }
 }

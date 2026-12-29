@@ -24,9 +24,10 @@ VERSION_KEY = "settings_version"
 class SettingsWatcher:
     """Polls the server for setting changes and applies them immediately."""
 
-    def __init__(self, db: Database, on_change=None):
+    def __init__(self, db: Database, on_change=None, on_auth_error=None):
         self.db = db
         self.on_change = on_change
+        self.on_auth_error = on_auth_error
         self.version: str = db.get_setting(VERSION_KEY) or ""
         self.last_error: str | None = None
         self.last_check_at: datetime | None = None
@@ -34,7 +35,9 @@ class SettingsWatcher:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._lock = threading.Lock()
+        self._auth_lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        self._last_auth_error_token: str | None = None
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -84,6 +87,8 @@ class SettingsWatcher:
                 data = api.settings(since=self.version or None)
             except ApiError as exc:
                 self.last_error = str(exc)
+                if exc.is_auth_error:
+                    self._notify_auth_error(token, str(exc))
                 return False
 
             self.last_error = None
@@ -112,6 +117,18 @@ class SettingsWatcher:
                 log.exception("Settings change callback failed")
 
         return version_changed
+
+    def _notify_auth_error(self, token: str | None, message: str) -> None:
+        if not token or not self.on_auth_error:
+            return
+        with self._auth_lock:
+            if self._last_auth_error_token == token:
+                return
+            self._last_auth_error_token = token
+        try:
+            self.on_auth_error(token, message)
+        except Exception:  # pragma: no cover - defensive
+            log.exception("Auth error notification failed")
 
     def reset(self) -> None:
         """Forget the known version so the next check pulls a fresh copy."""

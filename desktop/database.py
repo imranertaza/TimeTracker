@@ -6,7 +6,7 @@ import threading
 from datetime import date
 from typing import Any, Iterable
 
-from config import DB_PATH, day_bounds_utc, iso_utc, utc_now
+from config import DB_PATH, day_bounds_utc, iso_utc, to_utc, utc_now
 
 
 class Database:
@@ -204,6 +204,47 @@ class Database:
             "idle_seconds": 0,
             "away_seconds": 0,
             "break_seconds": 0,
+        }
+
+    def window_summary(
+        self,
+        window_start_local: datetime,
+        window_end_local: datetime,
+        exclude_uuid: str | None = None,
+    ) -> dict[str, int]:
+        """Totals for one office window session across every Start/Stop."""
+        start_utc = to_utc(window_start_local)
+        end_utc = to_utc(window_end_local)
+        query = """
+            SELECT
+                COALESCE(SUM(active_seconds), 0) AS active_seconds,
+                COALESCE(SUM(idle_seconds), 0) AS idle_seconds,
+                COALESCE(SUM(away_seconds), 0) AS away_seconds,
+                COALESCE(SUM(break_seconds), 0) AS break_seconds,
+                COUNT(*) AS session_count
+            FROM sessions
+            WHERE started_at >= ? AND started_at < ?
+        """
+        params: list[Any] = [iso_utc(start_utc), iso_utc(end_utc)]
+        if exclude_uuid:
+            query += " AND uuid != ?"
+            params.append(exclude_uuid)
+        with self._lock:
+            row = self.connection.execute(query, params).fetchone()
+        if not row:
+            return {
+                "active_seconds": 0,
+                "idle_seconds": 0,
+                "away_seconds": 0,
+                "break_seconds": 0,
+                "session_count": 0,
+            }
+        return {
+            "active_seconds": int(row["active_seconds"] or 0),
+            "idle_seconds": int(row["idle_seconds"] or 0),
+            "away_seconds": int(row["away_seconds"] or 0),
+            "break_seconds": int(row["break_seconds"] or 0),
+            "session_count": int(row["session_count"] or 0),
         }
 
     def today_break_totals(self, local_day: date) -> dict[str, int]:

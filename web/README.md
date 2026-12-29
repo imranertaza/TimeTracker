@@ -12,10 +12,7 @@ php artisan migrate --seed
 php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-Demo accounts:
-
-- Admin: `admin@officetracker.test` / `Admin@12345`
-- Staff: `staff@officetracker.test` / `Staff@12345`
+Developer login details are kept in [`../desktop/info.txt`](../desktop/info.txt) and are not shown in the web login form or this README.
 
 API base URL: `http://127.0.0.1:8000/api/v1`
 

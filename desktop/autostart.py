@@ -1,12 +1,23 @@
-"""Windows startup shortcut management (no admin rights required)."""
+"""User login auto-start management (Windows shortcut / Linux XDG entry).
+
+On Windows the startup shortcut lives in the current user's Startup folder.
+On Linux/Ubuntu an XDG autostart .desktop entry is written to
+~/.config/autostart, so no administrator rights are needed either.
+"""
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 SHORTCUT_NAME = "Office Time Tracker.lnk"
+LINUX_ENTRY_NAME = "attendance-software.desktop"
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
 
 
 def startup_folder() -> Path:
@@ -16,7 +27,15 @@ def startup_folder() -> Path:
     return Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 
 
+def linux_autostart_path() -> Path:
+    config_home = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(config_home).expanduser() if config_home else Path.home() / ".config"
+    return base / "autostart" / LINUX_ENTRY_NAME
+
+
 def shortcut_path() -> Path:
+    if not _is_windows():
+        return linux_autostart_path()
     return startup_folder() / SHORTCUT_NAME
 
 
@@ -48,20 +67,49 @@ def _powershell(script: str) -> None:
 def install(main_script: str | Path) -> Path:
     target = shortcut_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    script_path = Path(main_script).resolve()
-    working_dir = script_path.parent
-    python = pythonw_path()
-    icon = working_dir / "assets" / "app.ico"
+    if not _is_windows():
+        if getattr(sys, "frozen", False):
+            command = shlex.quote(str(Path(sys.executable).resolve()))
+        else:
+            script_path = Path(main_script).resolve()
+            command = f"{shlex.quote(str(Path(sys.executable).resolve()))} {shlex.quote(str(script_path))}"
+        icon_path = Path(main_script).resolve().parent / "assets" / "app-icon.png"
+        content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Office Time Tracker\n"
+            "Comment=Attendance Software office tracker\n"
+            f"Exec={command}\n"
+            f"Icon={icon_path}\n"
+            "Terminal=false\n"
+            "X-GNOME-Autostart-enabled=true\n"
+        )
+        target.write_text(content, encoding="utf-8")
+        return target
+
+    if getattr(sys, "frozen", False):
+        # Installed/PyInstaller build: run the exe directly, not pythonw+main.py.
+        executable = Path(sys.executable).resolve()
+        target_exe = str(executable)
+        arguments = ""
+        working_dir = executable.parent
+        icon_location = f"{executable},0"
+    else:
+        script_path = Path(main_script).resolve()
+        working_dir = script_path.parent
+        target_exe = str(pythonw_path())
+        arguments = f'"{script_path}"'
+        icon_location = str(working_dir / "assets" / "app.ico")
     escaped_target = str(target).replace("'", "''")
-    escaped_python = str(python).replace("'", "''")
-    escaped_script = str(script_path).replace("'", "''")
+    escaped_exe = target_exe.replace("'", "''")
+    escaped_args = arguments.replace("'", "''")
     escaped_workdir = str(working_dir).replace("'", "''")
-    escaped_icon = str(icon).replace("'", "''")
+    escaped_icon = icon_location.replace("'", "''")
     script = (
         "$ws = New-Object -ComObject WScript.Shell; "
         f"$sc = $ws.CreateShortcut('{escaped_target}'); "
-        f"$sc.TargetPath = '{escaped_python}'; "
-        f"$sc.Arguments = '\"{escaped_script}\"'; "
+        f"$sc.TargetPath = '{escaped_exe}'; "
+        f"$sc.Arguments = '{escaped_args}'; "
         f"$sc.WorkingDirectory = '{escaped_workdir}'; "
         "$sc.WindowStyle = 1; "
         "$sc.Description = 'Office Time Tracker - Dhaka'; "

@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', 'Session details')
+@section('title', 'Window session details')
 @section('subtitle', $session->user->name . ' · ' . \App\Support\Format::dateTime($session->started_at))
 
 @section('content')
@@ -11,7 +11,7 @@
 
     <div class="page-head">
         <div>
-            <h2 class="page-title">Session breakdown</h2>
+            <h2 class="page-title">Window session breakdown</h2>
             <p class="page-description">
                 {{ $session->user->name }} · {{ \App\Support\Format::dateTimeWithSeconds($session->started_at) }}
                 @if($session->ended_at) to {{ \App\Support\Format::timeWithSeconds($session->ended_at) }} @endif
@@ -96,7 +96,7 @@
         <div class="card">
             <div class="card-head">
                 <div>
-                    <h3 class="card-title">Session info</h3>
+                    <h3 class="card-title">Window session info</h3>
                     <div class="card-subtitle">Device and timing metadata</div>
                 </div>
             </div>
@@ -111,7 +111,7 @@
                     <div class="detail-row"><span class="detail-label">Idle</span><span class="detail-value tone-orange">{{ \App\Support\Format::duration($session->idle_seconds) }}</span></div>
                     <div class="detail-row"><span class="detail-label">Outside office</span><span class="detail-value tone-blue">{{ \App\Support\Format::duration($session->away_seconds) }}</span></div>
                     <div class="detail-row"><span class="detail-label">Tracked</span><span class="detail-value">{{ \App\Support\Format::duration($session->tracked_seconds) }}</span></div>
-                    <div class="detail-row"><span class="detail-label">Session UUID</span><span class="detail-value mono tiny">{{ $session->uuid }}</span></div>
+                    <div class="detail-row"><span class="detail-label">Window session UUID</span><span class="detail-value mono tiny">{{ $session->uuid }}</span></div>
                 </div>
 
                 <div class="divider"></div>
@@ -122,7 +122,7 @@
                         <span class="detail-value">{{ \App\Support\Format::duration($break->duration_seconds) }}</span>
                     </div>
                 @empty
-                    <div class="small muted">No breaks in this session.</div>
+                    <div class="small muted">No breaks in this window session.</div>
                 @endforelse
             </div>
         </div>
@@ -132,17 +132,17 @@
         <div class="card-head">
             <div>
                 <h3 class="card-title">Screenshots</h3>
-                <div class="card-subtitle">Random captures taken while this session was running</div>
+                <div class="card-subtitle">Random captures taken while this window session was running</div>
             </div>
         </div>
         <div class="card-pad">
             @if($screenshots->isEmpty())
-                <div class="empty"><div class="empty-icon">▧</div>No screenshots for this session.</div>
+                <div class="empty"><div class="empty-icon">▧</div>No screenshots for this window session.</div>
             @else
                 <div class="gallery">
                     @foreach($screenshots as $shot)
                         <a class="shot" href="{{ route('screenshots.show', $shot) }}" target="_blank" rel="noopener">
-                            <img src="{{ route('screenshots.show', $shot) }}" alt="Session screenshot" loading="lazy">
+                            <img src="{{ route('screenshots.show', $shot) }}" alt="Window session screenshot" loading="lazy">
                             <span class="shot-meta">{{ \App\Support\Format::time($shot->taken_at) }}</span>
                         </a>
                     @endforeach

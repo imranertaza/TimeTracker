@@ -132,7 +132,7 @@
                         <td class="text-right"><a class="button button-secondary button-sm" href="{{ route('sessions.show', $session) }}">Details</a></td>
                     </tr>
                 @empty
-                    <tr><td colspan="10"><div class="empty">No sessions recorded on this date.</div></td></tr>
+                    <tr><td colspan="10"><div class="empty">No window sessions recorded on this date.</div></td></tr>
                 @endforelse
                 </tbody>
             </table>
