@@ -1,20 +1,46 @@
-name: Deploying to theme 1 server
+name: Deploy Web to cPanel (FTP)
 
 on:
   push:
     branches:
       - master
+    paths:
+      - "web/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web-cpanel
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    name: Build & Deploy Web
     runs-on: ubuntu-latest
+    # timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Deploy Running
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm install --no-audit --no-fund
+
+      - name: Build frontend assets
+        working-directory: web
+        run: npm run build
+
+      - name: Upload web files via FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
           server: ${{ secrets.FTP_HOST }}
           username: ${{ secrets.FTP_USER }}
@@ -23,11 +49,33 @@ jobs:
           protocol: ${{ secrets.FTP_PROTOCOL || 'ftp' }}
           local-dir: ./web/
           server-dir: ${{ secrets.FTP_SERVER_DIR || './' }}
-          protocol: ftp
+          state-name: .ftp-deploy-sync-state.json
+          log-level: standard
           exclude: |
             **/.git*
-            **/.github/**
-            **/.env
+            **/.git*/**
+            **/node_modules/**
             vendor/**
-          dangerous-clean-slate: false
-          passive: true
+            .env
+            .env.backup
+            .env.production
+            .phpunit.cache/**
+            .phpunit.result.cache
+            phpunit.xml
+            tests/**
+            .github/**
+            .cpanel.yml
+            storage/**
+            bootstrap/cache/**
+            public/storage
+            public/storage/**
+            public/hot
+            public/uploads/**
+            uploads/**
+
+      - name: Run migrations and seeders
+        run: |
+          curl --fail --silent --show-error \
+            -X POST \
+            -H "X-Deploy-Token: ${{ secrets.DEPLOY_TOKEN }}" \
+            "${{ secrets.DEPLOY_URL }}"
