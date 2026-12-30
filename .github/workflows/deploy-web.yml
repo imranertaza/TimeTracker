@@ -29,8 +29,6 @@ jobs:
       FTP_PROTOCOL: ${{ secrets.FTP_PROTOCOL || 'ftp' }}
       FTP_SERVER_DIR: ${{ secrets.FTP_SERVER_DIR || './' }}
       FTP_PUBLIC_DIR: ${{ secrets.FTP_PUBLIC_DIR || 'public_html/' }}
-      DEPLOY_URL: ${{ secrets.DEPLOY_URL || vars.DEPLOY_URL }}
-      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN || vars.DEPLOY_TOKEN }}
 
     steps:
       - name: Checkout repository
@@ -43,6 +41,10 @@ jobs:
           extensions: pdo_mysql, mbstring, bcmath, gd, zip, intl
           coverage: none
           tools: composer:v2
+
+      - name: Install Composer dependencies
+        working-directory: web
+        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist --no-progress
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -61,7 +63,7 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/ftp-app" "$RUNNER_TEMP/ftp-public"
           mkdir -p "$RUNNER_TEMP/ftp-app" "$RUNNER_TEMP/ftp-public"
-          rsync -a --exclude='public_html' --exclude='vendor' ./web/ "$RUNNER_TEMP/ftp-app/"
+          rsync -a --exclude='public_html' ./web/ "$RUNNER_TEMP/ftp-app/"
           rsync -a ./web/public_html/ "$RUNNER_TEMP/ftp-public/"
 
       - name: Validate FTP settings
@@ -92,7 +94,6 @@ jobs:
             **/.git*
             **/.git*/**
             **/node_modules/**
-            vendor/**
             .env
             .env.backup
             .env.production
@@ -127,12 +128,3 @@ jobs:
             uploads/**
             public_html/uploads/**
             *.log
-
-      - name: Run migrations and seeders
-        if: env.DEPLOY_URL != '' && env.DEPLOY_TOKEN != ''
-        run: |
-          curl --fail --silent --show-error -X POST -H "X-Deploy-Token: $DEPLOY_TOKEN" "$DEPLOY_URL"
-
-      - name: Report skipped server deployment hook
-        if: env.DEPLOY_URL == '' || env.DEPLOY_TOKEN == ''
-        run: echo "::warning::Set DEPLOY_URL and DEPLOY_TOKEN in GitHub Actions secrets or variables to run Composer install and Laravel deployment commands on the server."
