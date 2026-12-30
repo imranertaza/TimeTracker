@@ -34,18 +34,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.2"
-          extensions: pdo_mysql, mbstring, bcmath, gd, zip, intl
-          coverage: none
-          tools: composer:v2
-
-      - name: Install Composer dependencies
-        working-directory: web
-        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist --no-progress
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -63,7 +51,7 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/ftp-app" "$RUNNER_TEMP/ftp-public"
           mkdir -p "$RUNNER_TEMP/ftp-app" "$RUNNER_TEMP/ftp-public"
-          rsync -a --exclude='public_html' ./web/ "$RUNNER_TEMP/ftp-app/"
+          rsync -a --exclude='public_html' --exclude='vendor' ./web/ "$RUNNER_TEMP/ftp-app/"
           rsync -a ./web/public_html/ "$RUNNER_TEMP/ftp-public/"
 
       - name: Validate FTP settings
@@ -94,6 +82,7 @@ jobs:
             **/.git*
             **/.git*/**
             **/node_modules/**
+            vendor/**
             .env
             .env.backup
             .env.production
