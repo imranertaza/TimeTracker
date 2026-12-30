@@ -5,13 +5,17 @@ use Illuminate\Support\Facades\Artisan;
 
 $basePath = dirname(__DIR__);
 
-require $basePath.'/vendor/autoload.php';
+$expectedToken = $_ENV['DEPLOY_TOKEN'] ?? $_SERVER['DEPLOY_TOKEN'] ?? '';
 
-if (class_exists(Dotenv\Dotenv::class) && is_file($basePath.'/.env')) {
-    Dotenv\Dotenv::createImmutable($basePath)->safeLoad();
+if ($expectedToken === '' && is_file($basePath.'/.env')) {
+    foreach (file($basePath.'/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+        if (preg_match('/^\s*DEPLOY_TOKEN\s*=\s*(.*?)\s*$/', $line, $matches)) {
+            $expectedToken = trim($matches[1], "\\\"'");
+            break;
+        }
+    }
 }
 
-$expectedToken = $_ENV['DEPLOY_TOKEN'] ?? $_SERVER['DEPLOY_TOKEN'] ?? '';
 $providedToken = $_SERVER['HTTP_X_DEPLOY_TOKEN'] ?? '';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -23,6 +27,49 @@ if ($expectedToken === '' || ! hash_equals($expectedToken, $providedToken)) {
     http_response_code(403);
     exit('Forbidden');
 }
+
+$composer = $_ENV['COMPOSER_BINARY'] ?? $_SERVER['COMPOSER_BINARY'] ?? 'composer';
+$command = [$composer, 'install', '--no-dev', '--optimize-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
+$composerOutput = '';
+
+set_time_limit(300);
+
+$descriptors = [
+    0 => ['pipe', 'r'],
+    1 => ['pipe', 'w'],
+    2 => ['redirect', 1],
+];
+
+try {
+    $process = proc_open($command, $descriptors, $pipes, $basePath);
+} catch (Throwable $exception) {
+    $process = false;
+}
+
+if (! is_resource($process)) {
+    http_response_code(500);
+    header('Content-Type: application/json');
+    echo json_encode(['ok' => false, 'error' => 'Could not start Composer. Set COMPOSER_BINARY to the Composer executable path.']);
+    exit;
+}
+
+fclose($pipes[0]);
+$composerOutput = stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+$composerStatus = proc_close($process);
+
+if ($composerStatus !== 0) {
+    http_response_code(500);
+    header('Content-Type: application/json');
+    echo json_encode([
+        'ok' => false,
+        'error' => 'Composer install failed.',
+        'output' => trim($composerOutput),
+    ]);
+    exit;
+}
+
+require $basePath.'/vendor/autoload.php';
 
 $app = require_once $basePath.'/bootstrap/app.php';
 $kernel = $app->make(Kernel::class);
