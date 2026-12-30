@@ -29,6 +29,8 @@ jobs:
       FTP_PROTOCOL: ${{ secrets.FTP_PROTOCOL || 'ftp' }}
       FTP_SERVER_DIR: ${{ secrets.FTP_SERVER_DIR || './' }}
       FTP_PUBLIC_DIR: ${{ secrets.FTP_PUBLIC_DIR || 'public_html/' }}
+      DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
     steps:
       - name: Checkout repository
@@ -128,7 +130,6 @@ jobs:
 
       - name: Run migrations and seeders
         run: |
-          curl --fail --silent --show-error \
-            -X POST \
-            -H "X-Deploy-Token: ${{ secrets.DEPLOY_TOKEN }}" \
-            "${{ secrets.DEPLOY_URL }}"
+          [ -n "$DEPLOY_URL" ] || { echo "::error::Missing GitHub secret DEPLOY_URL"; exit 1; }
+          [ -n "$DEPLOY_TOKEN" ] || { echo "::error::Missing GitHub secret DEPLOY_TOKEN"; exit 1; }
+          curl --fail --silent --show-error -X POST -H "X-Deploy-Token: $DEPLOY_TOKEN" "$DEPLOY_URL"
