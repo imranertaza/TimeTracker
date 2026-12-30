@@ -29,34 +29,35 @@ if ($expectedToken === '' || ! hash_equals($expectedToken, $providedToken)) {
 }
 
 $composer = $_ENV['COMPOSER_BINARY'] ?? $_SERVER['COMPOSER_BINARY'] ?? 'composer';
-$command = [$composer, 'install', '--no-dev', '--optimize-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
-$composerOutput = '';
-
-set_time_limit(300);
-
-$descriptors = [
+$composerCommand = [$composer, 'install', '--no-dev', '--optimize-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
+$composerDescriptors = [
     0 => ['pipe', 'r'],
     1 => ['pipe', 'w'],
     2 => ['redirect', 1],
 ];
 
+set_time_limit(300);
+
 try {
-    $process = proc_open($command, $descriptors, $pipes, $basePath);
+    $composerProcess = proc_open($composerCommand, $composerDescriptors, $composerPipes, $basePath);
 } catch (Throwable $exception) {
-    $process = false;
+    $composerProcess = false;
 }
 
-if (! is_resource($process)) {
+if (! is_resource($composerProcess)) {
     http_response_code(500);
     header('Content-Type: application/json');
-    echo json_encode(['ok' => false, 'error' => 'Could not start Composer. Set COMPOSER_BINARY to the Composer executable path.']);
+    echo json_encode([
+        'ok' => false,
+        'error' => 'Could not start Composer. Set COMPOSER_BINARY to the Composer executable path.',
+    ]);
     exit;
 }
 
-fclose($pipes[0]);
-$composerOutput = stream_get_contents($pipes[1]);
-fclose($pipes[1]);
-$composerStatus = proc_close($process);
+fclose($composerPipes[0]);
+$composerOutput = stream_get_contents($composerPipes[1]);
+fclose($composerPipes[1]);
+$composerStatus = proc_close($composerProcess);
 
 if ($composerStatus !== 0) {
     http_response_code(500);
@@ -76,14 +77,12 @@ $kernel = $app->make(Kernel::class);
 $kernel->bootstrap();
 
 $commands = [
-    ['optimize:clear', []],
     ['migrate', ['--force' => true]],
     ['db:seed', ['--force' => true]],
-    ['optimize', []],
 ];
 
 try {
-    $output = [];
+    $output = ['composer' => trim($composerOutput)];
 
     foreach ($commands as [$command, $arguments]) {
         Artisan::call($command, $arguments);
