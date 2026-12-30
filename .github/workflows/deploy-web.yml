@@ -26,18 +26,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.2"
-          extensions: pdo_mysql, mbstring, bcmath, gd, zip, intl
-          coverage: none
-          tools: composer:v2
-
-      - name: Install Composer dependencies
-        working-directory: web
-        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist --no-progress
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -67,6 +55,7 @@ jobs:
             **/.git*
             **/.git*/**
             **/node_modules/**
+            vendor/**
             .env
             .env.backup
             .env.production
@@ -84,9 +73,9 @@ jobs:
             public/uploads/**
             uploads/**
 
-      # - name: Run migrations and seeders
-      #   run: |
-      #     curl --fail --silent --show-error \
-      #       -X POST \
-      #       -H "X-Deploy-Token: ${{ secrets.DEPLOY_TOKEN }}" \
-      #       "${{ secrets.DEPLOY_URL }}"
+      - name: Run migrations and seeders
+        run: |
+          curl --fail --silent --show-error \
+            -X POST \
+            -H "X-Deploy-Token: ${{ secrets.DEPLOY_TOKEN }}" \
+            "${{ secrets.DEPLOY_URL }}"
