@@ -73,9 +73,9 @@ jobs:
             public/uploads/**
             uploads/**
 
-      - name: Run migrations and seeders
-        run: |
-          curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "X-Deploy-Token: ${{ secrets.DEPLOY_TOKEN }}" \
-            "${{ secrets.DEPLOY_URL }}"
+      # - name: Run migrations and seeders
+      #   run: |
+      #     curl --fail-with-body --silent --show-error \
+      #       -X POST \
+      #       -H "X-Deploy-Token: ${{ secrets.DEPLOY_TOKEN }}" \
+      #       "${{ secrets.DEPLOY_URL }}"
