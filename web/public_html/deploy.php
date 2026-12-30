@@ -5,17 +5,17 @@ use Illuminate\Support\Facades\Artisan;
 
 $basePath = dirname(__DIR__);
 
-$expectedToken = $_ENV['DEPLOY_TOKEN'] ?? $_SERVER['DEPLOY_TOKEN'] ?? '';
+$deployConfig = [];
 
-if ($expectedToken === '' && is_file($basePath.'/.env')) {
+if (is_file($basePath.'/.env')) {
     foreach (file($basePath.'/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
-        if (preg_match('/^\s*DEPLOY_TOKEN\s*=\s*(.*?)\s*$/', $line, $matches)) {
-            $expectedToken = trim($matches[1], "\\\"'");
-            break;
+        if (preg_match('/^\s*(DEPLOY_TOKEN|COMPOSER_BINARY)\s*=\s*(.*?)\s*$/', $line, $matches)) {
+            $deployConfig[$matches[1]] = trim($matches[2], "\\\"'");
         }
     }
 }
 
+$expectedToken = $_ENV['DEPLOY_TOKEN'] ?? $_SERVER['DEPLOY_TOKEN'] ?? $deployConfig['DEPLOY_TOKEN'] ?? '';
 $providedToken = $_SERVER['HTTP_X_DEPLOY_TOKEN'] ?? '';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -28,7 +28,7 @@ if ($expectedToken === '' || ! hash_equals($expectedToken, $providedToken)) {
     exit('Forbidden');
 }
 
-$composer = $_ENV['COMPOSER_BINARY'] ?? $_SERVER['COMPOSER_BINARY'] ?? 'composer';
+$composer = $_ENV['COMPOSER_BINARY'] ?? $_SERVER['COMPOSER_BINARY'] ?? $deployConfig['COMPOSER_BINARY'] ?? 'composer';
 $composerCommand = [$composer, 'install', '--no-dev', '--optimize-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
 $composerDescriptors = [
     0 => ['pipe', 'r'],
