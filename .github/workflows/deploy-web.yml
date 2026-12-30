@@ -20,15 +20,7 @@ jobs:
   deploy:
     name: Build & Deploy Web
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      FTP_SERVER: ${{ secrets.FTP_SERVER || secrets.FTP_HOST || secrets.FTP_HOSTNAME || vars.FTP_SERVER || vars.FTP_HOST }}
-      FTP_USERNAME: ${{ secrets.FTP_USERNAME || secrets.FTP_USER || secrets.FTP_LOGIN || vars.FTP_USERNAME || vars.FTP_USER }}
-      FTP_PASSWORD: ${{ secrets.FTP_PASSWORD || secrets.FTP_PASS }}
-      FTP_PORT: ${{ secrets.FTP_PORT || 21 }}
-      FTP_PROTOCOL: ${{ secrets.FTP_PROTOCOL || 'ftp' }}
-      FTP_SERVER_DIR: ${{ secrets.FTP_SERVER_DIR || './' }}
-      FTP_PUBLIC_DIR: ${{ secrets.FTP_PUBLIC_DIR || 'public_html/' }}
+    # timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -59,36 +51,17 @@ jobs:
         working-directory: web
         run: npm run build
 
-      - name: Prepare FTP payloads
-        run: |
-          rm -rf "$RUNNER_TEMP/ftp-app" "$RUNNER_TEMP/ftp-public"
-          mkdir -p "$RUNNER_TEMP/ftp-app" "$RUNNER_TEMP/ftp-public"
-          rsync -a --exclude='public_html' ./web/ "$RUNNER_TEMP/ftp-app/"
-          rsync -a ./web/public_html/ "$RUNNER_TEMP/ftp-public/"
-
-      - name: Validate FTP settings
-        run: |
-          echo "FTP_SERVER length: ${#FTP_SERVER}"
-          echo "FTP_USERNAME length: ${#FTP_USERNAME}"
-          echo "FTP_PASSWORD length: ${#FTP_PASSWORD}"
-          echo "FTP_PORT length: ${#FTP_PORT}"
-          echo "FTP_SERVER_DIR length: ${#FTP_SERVER_DIR}"
-          echo "FTP_PUBLIC_DIR length: ${#FTP_PUBLIC_DIR}"
-          [ -n "$FTP_SERVER" ] || { echo "::error::Missing GitHub secret FTP_SERVER (FTP host, e.g. ftp.yourdomain.com)"; exit 1; }
-          [ -n "$FTP_USERNAME" ] || { echo "::error::Missing GitHub secret FTP_USERNAME"; exit 1; }
-          [ -n "$FTP_PASSWORD" ] || { echo "::error::Missing GitHub secret FTP_PASSWORD"; exit 1; }
-
-      - name: Upload application files via FTP
+      - name: Upload web files via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
-          server: ${{ env.FTP_SERVER }}
-          username: ${{ env.FTP_USERNAME }}
-          password: ${{ env.FTP_PASSWORD }}
-          port: ${{ env.FTP_PORT }}
-          protocol: ${{ env.FTP_PROTOCOL }}
-          local-dir: ${{ runner.temp }}/ftp-app/
-          server-dir: ${{ env.FTP_SERVER_DIR }}
-          state-name: .ftp-deploy-sync-state-app.json
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          port: ${{ secrets.FTP_PORT }}
+          protocol: ${{ secrets.FTP_PROTOCOL || 'ftp' }}
+          local-dir: ./web/
+          server-dir: ${{ secrets.FTP_SERVER_DIR || './' }}
+          state-name: .ftp-deploy-sync-state.json
           log-level: standard
           exclude: |
             **/.git*
@@ -105,26 +78,15 @@ jobs:
             .cpanel.yml
             storage/**
             bootstrap/cache/**
-            public_html/storage
-            public_html/uploads/**
+            public/storage
+            public/storage/**
+            public/hot
+            public/uploads/**
             uploads/**
 
-      - name: Upload public_html files via FTP
-        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
-        with:
-          server: ${{ env.FTP_SERVER }}
-          username: ${{ env.FTP_USERNAME }}
-          password: ${{ env.FTP_PASSWORD }}
-          port: ${{ env.FTP_PORT }}
-          protocol: ${{ env.FTP_PROTOCOL }}
-          local-dir: ${{ runner.temp }}/ftp-public/
-          server-dir: ${{ env.FTP_PUBLIC_DIR }}
-          state-name: .ftp-deploy-sync-state-public.json
-          log-level: standard
-          exclude: |
-            .ftp-deploy-sync-state-public.json
-            storage
-            storage/**
-            uploads/**
-            public_html/uploads/**
-            *.log
+      # - name: Run migrations and seeders
+      #   run: |
+      #     curl --fail --silent --show-error \
+      #       -X POST \
+      #       -H "X-Deploy-Token: ${{ secrets.DEPLOY_TOKEN }}" \
+      #       "${{ secrets.DEPLOY_URL }}"
