@@ -46,6 +46,33 @@ if ($composer === null) {
 }
 
 $composerCommand = [$composer, 'install', '--no-dev', '--optimize-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
+$composerHome = $basePath.'/storage/framework/composer';
+
+if (! is_dir($composerHome) && ! mkdir($composerHome, 0775, true) && ! is_dir($composerHome)) {
+    http_response_code(500);
+    header('Content-Type: application/json');
+    echo json_encode([
+        'ok' => false,
+        'error' => 'Could not create Composer home directory: '.$composerHome,
+    ]);
+    exit;
+}
+
+if (! is_writable($composerHome)) {
+    http_response_code(500);
+    header('Content-Type: application/json');
+    echo json_encode([
+        'ok' => false,
+        'error' => 'Composer home directory is not writable: '.$composerHome,
+    ]);
+    exit;
+}
+
+$composerEnvironment = getenv();
+$composerEnvironment = is_array($composerEnvironment) ? $composerEnvironment : [];
+$composerEnvironment['HOME'] = $composerHome;
+$composerEnvironment['COMPOSER_HOME'] = $composerHome;
+
 $composerDescriptors = [
     0 => ['pipe', 'r'],
     1 => ['pipe', 'w'],
@@ -55,7 +82,7 @@ $composerDescriptors = [
 set_time_limit(300);
 
 try {
-    $composerProcess = proc_open($composerCommand, $composerDescriptors, $composerPipes, $basePath);
+    $composerProcess = proc_open($composerCommand, $composerDescriptors, $composerPipes, $basePath, $composerEnvironment);
 } catch (Throwable $exception) {
     $composerProcess = false;
 }
