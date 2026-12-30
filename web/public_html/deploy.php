@@ -28,7 +28,23 @@ if ($expectedToken === '' || ! hash_equals($expectedToken, $providedToken)) {
     exit('Forbidden');
 }
 
-$composer = $_ENV['COMPOSER_BINARY'] ?? $_SERVER['COMPOSER_BINARY'] ?? $deployConfig['COMPOSER_BINARY'] ?? 'composer';
+$composer = $_ENV['COMPOSER_BINARY'] ?? $_SERVER['COMPOSER_BINARY'] ?? $deployConfig['COMPOSER_BINARY'] ?? null;
+
+if ($composer === null) {
+    $composerCandidates = [
+        '/home/hrmrilosoft/.local/bin/composer',
+        '/opt/cpanel/composer/bin/composer',
+    ];
+    $composer = 'composer';
+
+    foreach ($composerCandidates as $composerCandidate) {
+        if (is_executable($composerCandidate)) {
+            $composer = $composerCandidate;
+            break;
+        }
+    }
+}
+
 $composerCommand = [$composer, 'install', '--no-dev', '--optimize-autoloader', '--no-interaction', '--prefer-dist', '--no-progress'];
 $composerDescriptors = [
     0 => ['pipe', 'r'],
@@ -64,7 +80,8 @@ if ($composerStatus !== 0) {
     header('Content-Type: application/json');
     echo json_encode([
         'ok' => false,
-        'error' => 'Composer install failed.',
+        'error' => 'Composer install failed (exit code '.$composerStatus.'). Check COMPOSER_BINARY if output is empty.',
+        'composer_binary' => $composer,
         'output' => trim($composerOutput),
     ]);
     exit;
