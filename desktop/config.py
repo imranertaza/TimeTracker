@@ -320,8 +320,6 @@ def apply_schedule_payload(payload: dict | None, db: object | None = None) -> bo
                 minutes = int(item.get("minutes") or 0)
             except (TypeError, ValueError):
                 minutes = 0
-            if minutes <= 0:
-                continue
             breaks[key] = {
                 "label": str(item.get("label") or BREAK_TYPES.get(key, {}).get("label", key.title())),
                 "minutes": minutes,
@@ -375,6 +373,7 @@ def break_summary() -> str:
     return " · ".join(
         f"{str(config.get('label', key.title()))} {int(config.get('minutes', 0))}m"
         for key, config in BREAK_TYPES.items()
+        if int(config.get("minutes", 0)) > 0
     )
 
 

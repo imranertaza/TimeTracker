@@ -105,7 +105,7 @@ class WorkSchedule
             $minutes = $globalMinutes;
         }
 
-        return max(1, (int) $minutes);
+        return max(0, (int) $minutes);
     }
 
     public static function toiletMinutes(?User $user = null): int

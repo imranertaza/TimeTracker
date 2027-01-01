@@ -79,6 +79,11 @@ class TrackerApp:
         self.root.configure(bg=BG)
 
         self.db = Database()
+        # The endpoint is a deployment setting, not a user session setting.
+        # Always honor config.py / OTT_API_URL, even when this database has a
+        # URL saved by an earlier login (for example, the production server).
+        self.api_url = DEFAULT_API_URL
+        self.db.set_setting("api_url", self.api_url)
         load_saved_schedule(self.db)
         self.engine = TrackingEngine(self.db)
         self.engine.start_listeners()
@@ -100,7 +105,6 @@ class TrackerApp:
             on_auth_error=self._on_auth_error,
         )
 
-        self.api_url = self.db.get_setting("api_url", DEFAULT_API_URL) or DEFAULT_API_URL
         self.token = self.db.get_setting("api_token")
         cached_user = self.db.get_setting("user_json")
         try:
@@ -267,7 +271,14 @@ class TrackerApp:
         self.login_button = self._button(panel, "Sign in & open tracker", self._do_login, bg=GREEN, pady=11)
         self.login_button.pack(fill="x")
 
-        tk.Label(panel, text="Desktop app v" + APP_VERSION + " · Windows startup ready", bg=SURFACE, fg="#9aa9a1", font=(FONT, 7), anchor="w").pack(fill="x", pady=(16, 0))
+        tk.Label(
+            panel,
+            text=f"Desktop app v{APP_VERSION} · API {self.api_url}",
+            bg=SURFACE,
+            fg="#9aa9a1",
+            font=(FONT, 7),
+            anchor="w",
+        ).pack(fill="x", pady=(16, 0))
 
         self.login_password.bind("<Return>", lambda _e: self._do_login())
         self.login_email.focus_set()
@@ -810,14 +821,14 @@ class TrackerApp:
         texts.append(f"Inactivity · {inactivity}")
         texts.append("Away · screenshots & idle stop paused")
         texts.append(f"Screenshots · random every {config.SCREENSHOT_INTERVAL_SECONDS // 60}m")
-        texts.append(
-            "Breaks · "
-            + " · ".join(
-                f"{self._short_break_name(key, rule)} {int(rule.get('minutes', 0))}m"
-                for key, rule in config.BREAK_TYPES.items()
-            )
+        enabled_breaks = " · ".join(
+            f"{self._short_break_name(key, rule)} {int(rule.get('minutes', 0))}m"
+            for key, rule in config.BREAK_TYPES.items()
+            if int(rule.get("minutes", 0)) > 0
         )
-        texts.append("Break over allowance stops tracking")
+        texts.append(f"Breaks · {enabled_breaks or 'none enabled'}")
+        if enabled_breaks:
+            texts.append("Break over allowance stops tracking")
         return texts
 
     def _render_rules(self) -> None:
@@ -865,7 +876,12 @@ class TrackerApp:
         for break_type, button in getattr(self, "break_buttons", {}).items():
             rule = config.BREAK_TYPES.get(break_type, {})
             try:
-                button.configure(text=self._short_break_label(break_type, rule))
+                minutes = int(rule.get("minutes", 0))
+                if minutes > 0:
+                    button.configure(text=self._short_break_label(break_type, rule))
+                    button.grid()
+                else:
+                    button.grid_remove()
             except tk.TclError:
                 pass
 
@@ -977,6 +993,8 @@ class TrackerApp:
 
     def _start_break(self, break_type: str) -> None:
         break_config = config.BREAK_TYPES[break_type]
+        if int(break_config.get("minutes", 0)) <= 0:
+            return
         if not messagebox.askyesno(
             f"Start {break_config['label']}?",
             f"{break_config['label']} is {break_config['minutes']} minutes.\n\n"
