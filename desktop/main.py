@@ -9,7 +9,7 @@ import traceback
 import tkinter as tk
 from tkinter import messagebox
 
-from config import APP_NAME, ICON_PATH, LOG_PATH, ROOT_DIR
+from config import APP_NAME, DEFAULT_API_URL, ICON_PATH, LOG_PATH, ROOT_DIR
 from ui import TrackerApp
 
 MUTEX_NAME = "Global\\OfficeTimeTracker-Dhaka-8A4C2F1D"
@@ -101,6 +101,12 @@ def report_callback_exception(exc_type, exc_value, exc_tb) -> None:
 
 def main() -> int:
     configure_logging()
+    logging.getLogger(__name__).info(
+        "Starting %s from %s with API %s",
+        APP_NAME,
+        ROOT_DIR,
+        DEFAULT_API_URL,
+    )
     enable_dpi_awareness()
     set_app_user_model_id()
 

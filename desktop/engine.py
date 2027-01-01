@@ -532,7 +532,7 @@ class TrackingEngine:
                 self.emit("Switch off away mode before starting a break.")
                 return False
             break_config = config.BREAK_TYPES.get(break_type)
-            if not break_config:
+            if not break_config or int(break_config.get("minutes", 0)) <= 0:
                 return False
 
             now = utc_now()

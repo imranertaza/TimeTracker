@@ -34,6 +34,9 @@ class BreakController extends Controller
 
         $startedAt = CarbonImmutable::parse($data['started_at'])->utc();
         $planned = (int) (WorkSchedule::breakMinutes($data['type'], $user) * 60);
+        if ($planned <= 0) {
+            return response()->json(['message' => 'This break is disabled by the office settings.'], 422);
+        }
 
         $break = DB::transaction(function () use ($data, $session, $user, $startedAt): BreakSession {
             BreakSession::query()

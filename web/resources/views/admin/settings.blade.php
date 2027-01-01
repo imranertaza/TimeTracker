@@ -95,12 +95,12 @@
                 <div class="form-row">
                     <div class="field">
                         <label for="asor_namaz_minutes">Asor namaz break (minutes)</label>
-                        <input class="input" id="asor_namaz_minutes" name="asor_namaz_minutes" type="number" min="1" max="180" value="{{ old('asor_namaz_minutes', $setting->asor_namaz_minutes) }}" required>
+                        <input class="input" id="asor_namaz_minutes" name="asor_namaz_minutes" type="number" min="0" max="180" value="{{ old('asor_namaz_minutes', $setting->asor_namaz_minutes ?? '') }}">
                         @error('asor_namaz_minutes')<div class="errors">{{ $message }}</div>@enderror
                     </div>
                     <div class="field">
                         <label for="johor_namaz_minutes">Johor namaz break (minutes)</label>
-                        <input class="input" id="johor_namaz_minutes" name="johor_namaz_minutes" type="number" min="1" max="180" value="{{ old('johor_namaz_minutes', $setting->johor_namaz_minutes) }}" required>
+                        <input class="input" id="johor_namaz_minutes" name="johor_namaz_minutes" type="number" min="0" max="180" value="{{ old('johor_namaz_minutes', $setting->johor_namaz_minutes ?? '') }}">
                         @error('johor_namaz_minutes')<div class="errors">{{ $message }}</div>@enderror
                     </div>
                 </div>
@@ -108,16 +108,18 @@
                 <div class="form-row">
                     <div class="field">
                         <label for="maghrib_namaz_minutes">Maghrib namaz break (minutes)</label>
-                        <input class="input" id="maghrib_namaz_minutes" name="maghrib_namaz_minutes" type="number" min="1" max="180" value="{{ old('maghrib_namaz_minutes', $setting->maghrib_namaz_minutes) }}" required>
+                        <input class="input" id="maghrib_namaz_minutes" name="maghrib_namaz_minutes" type="number" min="0" max="180" value="{{ old('maghrib_namaz_minutes', $setting->maghrib_namaz_minutes ?? '') }}">
                         @error('maghrib_namaz_minutes')<div class="errors">{{ $message }}</div>@enderror
                     </div>
                     <div class="field">
                         <label for="toilet_minutes">Toilet break (minutes)</label>
-                        <input class="input" id="toilet_minutes" name="toilet_minutes" type="number" min="1" max="180" value="{{ old('toilet_minutes', $setting->toilet_minutes) }}" required>
+                        <input class="input" id="toilet_minutes" name="toilet_minutes" type="number" min="0" max="180" value="{{ old('toilet_minutes', $setting->toilet_minutes ?? '') }}">
                         <p class="page-description" style="margin-top:6px">Global toilet allowance. You can override it for an individual staff member from Staff accounts.</p>
                         @error('toilet_minutes')<div class="errors">{{ $message }}</div>@enderror
                     </div>
                 </div>
+
+                <p class="page-description" style="margin-top:-6px">Leave any break allowance empty to disable that break. Disabled breaks are hidden in the desktop app and cannot be started.</p>
 
                 <div class="notice mb-2">
                     <span>◉</span>
