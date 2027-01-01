@@ -337,10 +337,14 @@ class TrackerApp:
                     lambda: self._login_success(api_url, data["token"], data["user"], data.get("door_opening")),
                 )
             except ApiError as exc:
-                self.root.after(0, lambda: self._login_failed(str(exc)))
+                # Exception variables are cleared when the except block exits.
+                # Capture the message before scheduling work on Tk's thread.
+                message = str(exc)
+                self.root.after(0, lambda msg=message: self._login_failed(msg))
             except Exception as exc:  # pragma: no cover
                 log.exception("Login failed")
-                self.root.after(0, lambda: self._login_failed(f"Unexpected error: {exc}"))
+                message = f"Unexpected error: {exc}"
+                self.root.after(0, lambda msg=message: self._login_failed(msg))
 
         threading.Thread(target=worker, daemon=True).start()
 
